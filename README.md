@@ -52,21 +52,25 @@ appear in its `datatype.h`.
 ## Constants (`externs.sldd`)
 
 `Simulink.Parameter`, storage class `ExportToFile`, declared in `externs.h`,
-defined in `externs.c`. Each uses the dictionary type that stores it most precisely.
+defined in `externs.c`. Type rule: the most precise **16-bit** type if its relative
+error is below 1e-4, otherwise 32-bit. A 16-bit constant keeps a 16x16 multiply in
+32-bit arithmetic; a 32-bit constant forces 64-bit math on the target.
 
 | Name        | Value       | Type                 | Stored       | Rel. error |
 |-------------|-------------|----------------------|--------------|------------|
 | `PI`        | 3.14159265  | `NumScal0p0001_u16`  | 3.1416       | 2.3e-6     |
 | `TWO_PI`    | 6.28318531  | `NumScal0p0001_u16`  | 6.2832       | 2.3e-6     |
 | `HALF_PI`   | 1.57079633  | `NumScal0p0001_u16`  | 1.5708       | 2.3e-6     |
-| `INV_PI`    | 0.31830989  | `NumScal0p0001_u16`  | 0.3183       | 3.1e-5     |
+| `INV_PI`    | 0.31830989  | `NumScal0p00001_u16` | 0.31831      | 3.6e-7     |
 | `EULER`     | 2.71828183  | `NumScal0p0001_u16`  | 2.7183       | 6.7e-6     |
 | `SQRT2`     | 1.41421356  | `NumScal0p0001_u16`  | 1.4142       | 9.6e-6     |
 | `INV_SQRT2` | 0.70710678  | `NumScal0p0001_u16`  | 0.7071       | 9.6e-6     |
 | `LN2`       | 0.69314718  | `NumScal0p0001_u16`  | 0.6931       | 6.8e-5     |
-| `RAD2DEG`   | 57.2957795  | `NumScal0p0001_u32`  | 57.2958      | 3.6e-7     |
+| `RAD2DEG`   | 57.2957795  | `NumScal0p001_u16`   | 57.296       | 3.8e-6     |
 | `DEG2RAD`   | 0.01745329  | `NumScal0p00001_u16` | 0.01745      | 1.9e-4     |
-| `GRAVITY`   | 9.80665     | `NumScal0p0001_u32`  | 9.8067       | 5.1e-6     |
+| `SQRT3`     | 1.73205081  | `NumScal0p0001_u16`  | 1.7321       | 2.8e-5     |
+| `INV_SQRT3` | 0.57735027  | `NumScal0p00001_u16` | 0.57735      | 4.7e-7     |
+| `GRAVITY`   | 9.80665     | `NumScal0p001_u16`   | 9.807        | 3.6e-5     |
 
 ## Arithmetic rules
 

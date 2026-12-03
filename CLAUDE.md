@@ -16,8 +16,9 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   `0.1*0.1`: they differ by 1 ulp and Simulink then rejects the data type match.
 - New constant in `externs.sldd`: `Simulink.Parameter`, `StorageClass = 'Custom'`,
   `CustomStorageClass = 'ExportToFile'`, `HeaderFile = 'externs.h'`,
-  `DefinitionFile = 'externs.c'`; pick the dictionary type with the smallest
-  relative error and record value/stored/rel.err in Description.
+  `DefinitionFile = 'externs.c'`. Type: most precise 16-bit type if rel.err < 1e-4,
+  else 32-bit (32-bit constants force 64-bit math). Record value/stored/rel.err in
+  Description, then add a row to the README constants table.
 - Dictionary chain: `toolkit_test.sldd -> toolkit.sldd -> {datatypes, externs, enums}`.
   Reference dictionaries by file name only.
 - Fixed-point multiply of decimal types: Product block with `RndMeth = 'Simplest'`
