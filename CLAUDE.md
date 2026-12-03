@@ -39,9 +39,26 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - Fixed-point multiply of decimal types: Product block with `RndMeth = 'Simplest'`
   (exact `trunc(x*y/10^n)`). Never a single Product with `Nearest` (up to 1.5 LSB off).
   Correctly rounded variant: exact wide product + Data Type Conversion (`mulx`).
-- Library blocks go in `lib/lib.slx` (masked subsystems, inherited sample time,
-  mask `Description` with the equation). Add each new block to `build_lib_test.m`
-  with an independent MATLAB oracle, then rerun it.
+- Library blocks go in a sub-library, not in `lib/lib.slx` (that only holds the
+  Logic/Timers entries + forwarding table): logic in `lib_logic.slx` (contents built by
+  `script/build_lib_logic.m`), timers in `lib_timers.slx` (whole library recreated by
+  `script/build_lib_timers.m`, never edit by hand). Masked subsystems, mask
+  `Description` with the equation. Add each new block to its test (`build_lib_test.m` /
+  `build_timers_test.m` + `timer_oracle.m`) with an independent MATLAB oracle, rerun it.
+- MAB layout for block contents: inports left / outports right, lines with
+  `'autorouting','on'`; lines from an Inport or subsystem/chart output get
+  `ShowPropagatedSignals` (no own name), other lines a name; descriptive block names
+  shown; Unit Delay `AttributesFormatString` `IC = ..\nTs = ..`; Description on every
+  subsystem and chart; an annotation `Input: / Description: / Output:` (jc_0603 needs
+  exactly this tag order) in every block. Align connected ports so lines are straight.
+- Stateflow charts (MAB jc_0712/db_0137): `ExecuteAtInitialization = false`; enter each
+  mode through a junction path that evaluates its initial state's transitions; reset as
+  a sibling `Reset` state (not a self-loop); state names unique per chart; C action
+  language has no `if` in state actions (use an `inc`-style variable).
+- Timer charts: `ChartUpdate = 'DISCRETE'` + `SampleTime = 'TaskTs'` (from the mask),
+  `RTWSystemCode = 'Inline'`. A per-instance mode cannot be folded with variant
+  transitions (they only see base workspace / dictionary variables, not the mask), so
+  each block links to a chart that contains only its modes.
 - Optional ports (e.g. `SRLatch` Q_not): self-modifiable mask (`m.SelfModifiable =
   'on'`), initialization code swaps a Terminator <-> Outport; skip the swap when
   `bdroot` is the library. Choices that change logic (dominance) go through a
@@ -63,6 +80,19 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
    `MdlRefInconsistentOptimSettingsStr`.
 
 ## Pitfalls seen in this repo
+
+- Mask initialization runs only on model update: after `add_block` of a self-modifiable
+  block, `set_param(mdl,'SimulationCommand','update')` (try/catch) before wiring its
+  ports. Find masked/linked contents with `'LookUnderMasks','all','FollowLinks','on'`.
+- Stateflow: an entry/default-path transition whose arc touches its parent's border is
+  re-parented ("... is on a default or entry path that exits the state"). Set
+  `Midpoint` so the arc stays inside; `build_lib_timers` asserts the parent.
+- A failed `build_lib_timers` run leaves `lib_timers.slx` deleted: fix and rerun it.
+- Model Advisor skips masked subsystem contents: check library blocks in a harness with
+  links broken and masks deleted (mask variables in the model workspace).
+- Relational Operator does not accept `Inherit: Logical` as output type.
+- A dropped `add_line` in a build script is not an error (the port just reads 0): only the
+  tests catch it. Keep one call per statement, never after a `%` comment.
 
 - Never call `Simulink.fileGenControl('reset')`: it drops the project's
   `work/cache` + `work/codegen` folders for the session and builds land in the

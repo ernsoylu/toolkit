@@ -14,24 +14,34 @@ toolkit.prj                 Simulink project (open this first)
 sldd/
   datatypes.sldd            873 fixed-point types  -> datatype.h
   externs.sldd              20 constants           -> externs.h / externs.c
-  enums.sldd                3 enumerations         -> enums.h
+  enums.sldd                4 enumerations         -> enums.h
   toolkit.sldd              references datatypes + externs + enums
 tests/
   toolkit_test.sldd         references toolkit.sldd (used by both test models)
   toolkit_test.slx          arithmetic examples, MIL + SIL harnesses
   toolkit_types_test.slx    every distinct scaling x {add, sub, mul, div, mulx, neg, abs} + externs
-  toolkit_test.mldatx       Simulink Test file (suites Arithmetic, DataTypes)
+  toolkit_test.mldatx       Simulink Test file (suites Arithmetic, DataTypes, Library, Timers)
   *.mat                     test inputs, baseline, oracle
   build_types_test.m        regenerates toolkit_types_test + input + oracle
   types_test_oracle.m       exact integer reference ("oracle"), same-type arithmetic
   mixed_test_oracle.m       exact reference for cross-family arithmetic
   types_test_check.m        pass/fail rules used by the DataTypes suite
-  lib_test.slx              every lib.slx block, MIL + SIL harnesses
+  lib_test.slx              every lib_logic block, MIL + SIL harnesses
   build_lib_test.m          regenerates lib_test + input + baseline + "Library" suite
+  timers_test.slx           lib_timers blocks in all modes/options, MIL + SIL harnesses
+  build_timers_test.m       regenerates timers_test + input + baseline + "Timers" suite
+  timer_oracle.m            independent reference of every timer mode
   types_test_key.m          scaling identity (signedness, word length, slope, bias)
-script/add_type_family.m   creates a type family in datatypes.sldd
+script/
+  add_type_family.m         creates a type family in datatypes.sldd
+  build_lib_logic.m         rebuilds the contents of the lib_logic blocks
+  build_lib_timers.m        recreates lib_timers + lib_timers_core
 lib/
-  lib.slx                   top block library (Library Browser: "toolkit")
+  lib.slx                   top block library (Library Browser: "toolkit"), opens:
+  lib_logic.slx               edge detection, SR latch
+  lib_timers.slx              timer blocks (masked, link to lib_timers_core)
+  lib_timers_core.slx         TimerChart Stateflow charts (one per mode set)
+  timer_mask_init.m         shared mask initialization of the timer blocks
   slblocks.m                registers lib.slx in the Library Browser
 work/                       cache + generated code (git-ignored)
 ```
@@ -123,6 +133,7 @@ temperature, which is an offset: `T_K = T_degC + DEGC2K`, `T_degC = T_K - DEGC2K
 | `OpMode` | OFF=0, INIT, STANDBY, RUN, DEGRADED, FAULT, SHUTDOWN=6 |
 | `SigQual` | INVALID=0, VALID, SUBSTITUTED, NOT_AVAILABLE=3 |
 | `FaultLevel` | NONE=0, INFO, WARNING, ERROR, FATAL=4 |
+| `TimerMode` | TON=0, TOF, TP, TPR, TONR, DEB, BLINK, MINONOFF=7 (lib_timers chart mode) |
 
 Project-specific fault codes belong in their own enum, not in `FaultLevel`.
 
@@ -171,8 +182,20 @@ way; everything else is bit-exact.
 
 ## Block library (`lib/lib.slx`)
 
-Drag blocks from the Library Browser entry **toolkit** (links stay updated). All
-blocks are boolean in, boolean out, inherited sample time.
+Drag blocks from the Library Browser entry **toolkit** (links stay updated). `lib.slx`
+only holds the two sub-libraries **Logic** (`lib_logic.slx`) and **Timers**
+(`lib_timers.slx`); its forwarding table redirects old `lib/RisingEdge` ... links to
+`lib_logic`.
+
+Blocks follow MAB: inports left / outports right, orthogonal named lines (lines from
+inports and chart outputs show the propagated name), descriptive block names, Unit
+Delay `IC`/`Ts` shown, a Description on every block and chart, and a description
+annotation in every block (`Input:` / `Description:` / `Output:`, in that order).
+
+### Logic (`lib_logic.slx`)
+
+Boolean in, boolean out, inherited sample time. Contents are rebuilt by
+`script/build_lib_logic.m` (masks are kept).
 
 **Edge detection**
 
@@ -199,6 +222,52 @@ input that starts true gives a rising edge at t = 0; use `IC = 1` to suppress it
   enable/run latches. The selected variant is fixed at code generation: the code
   contains only that equation.
 
+### Timers (`lib_timers.slx`)
+
+Discrete timers on one Stateflow design (`TimerChart`, mode `TimerMode`). Boolean `IN`,
+boolean `Q`; optional reset input `R`, elapsed-time output `ET`, and `PT`/`PT_off` as
+input ports.
+
+| Block | Mode | Behaviour |
+|-------|------|-----------|
+| `TON` | TON | on-delay: Q = 1 once IN has been true for PT; IN false clears Q and ET |
+| `TOF` | TOF | off-delay: Q = 1 while IN and for PT after IN falls |
+| `TP` | TP / TPR | pulse of exactly PT on a rising IN; *Retriggerable*: a rising IN restarts it |
+| `TONR` | TONR | retentive on-delay: ET counts while IN, kept while not; Q until R (R always shown) |
+| `Debounce` | DEB | Q takes IN's value after IN kept it for PT (false->true) / PT_off (true->false); Q starts at IC |
+| `Blinker` | BLINK | while IN: Q = 1 for PT, 0 for PT_off, repeated (on first) |
+| `MinOnOff` | MINONOFF | Q follows IN, but stays on >= PT and off >= PT_off; *Min off-time at start* applies them from power-up |
+| `Watchdog` | TON on `IN == IN(k-1)` | Q = 1 when IN (any type) has not changed for PT |
+| `TimerCore` | selectable | the full chart, mode chosen in the mask |
+
+**Common mask parameters**
+
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| PT (`PT_off`) | 1 s | preset time: literal or `Simulink.Parameter` (appears as a global in the code) |
+| TaskRate | 0.01 s | chart sample time; positive multiple of 1 ms (literal or `Simulink.Parameter`) |
+| Time word length | 32 | 16 or 32 bit for ET/PT/PT_off |
+| PT source | Parameter | *Input port*: PT (and PT_off) become inputs and may change at run time |
+| Show reset input R | off | adds input `R` |
+| Show elapsed time output ET | off | adds output `ET` |
+
+- **Time type:** `TimeScal<step>_u<wl>` with the coarsest step (0.1 / 0.01 / 0.001 s)
+  that divides TaskRate. ET grows by TaskRate per step (integer add) and saturates at
+  the type maximum (u16 at 0.01 s: 655.35 s). PT outside the range is an error
+  (`lib_timers:PTRange`); PT not a multiple of TaskRate is rounded up with a warning
+  (`lib_timers:PTRounded`).
+- **Timing:** IN is read at every task step including the first. Q switches at the step
+  where ET >= PT, i.e. `ceil(PT/TaskRate)` steps after the triggering IN.
+- **Reset:** R wins over IN. While R is true the outputs are those of power-up (Q = IC for
+  Debounce/MinOnOff, else 0; ET = 0); the step after R is evaluated like power-up.
+- **Chart structure** (MAB jc_0712 / db_0137): top-level `Reset` state plus one state per
+  mode; each mode is entered through a junction path that evaluates the same conditions as
+  its initial state. *Execute at initialization* is off.
+- **Code:** each block links to a chart that contains only its mode(s)
+  (`lib_timers_core/TimerChart_<mode>`; `TimerCore` uses the full `TimerChart`), inlined at
+  the call site. Mask changes go in `lib/timer_mask_init.m`; the library is recreated by
+  `script/build_lib_timers.m`.
+
 ## Code generation settings
 
 `ert.tlc`, ARM Cortex-M (`long long` enabled, portable word sizes for SIL),
@@ -221,6 +290,8 @@ results = runtests('tests/toolkit_test.mldatx')
 | DataTypes | `SIL_vs_oracle` | generated code vs exact oracle |
 | Library | `Lib_MIL` | `lib_test` (edge blocks with IC 0/1, SR latch in all dominance/IC variants, Q_not shown and hidden) vs `lib_test_baseline.mat` (definitions above), zero tolerance |
 | Library | `Lib_SIL` | generated code vs the same baseline |
+| Timers | `Timers_MIL` | `timers_test` (27 instances: every mode, PT literal / `Simulink.Parameter` / input port, TaskRate 0.01/0.02/0.1 and parameter, 16/32-bit, IC, start lock, R) vs `timer_oracle`, zero tolerance |
+| Timers | `Timers_SIL` | generated code vs the same baseline |
 
 Inputs run at 0.01 s for 2.55 s (DataTypes: 256 samples per distinct scaling, edge values
 min/max/0/+-1 step/+-1.0 crossed, plus random values).
@@ -229,7 +300,10 @@ After adding or changing a type or constant, regenerate the types test:
 
 ```matlab
 run('tests/build_types_test.m')   % rebuilds model, harnesses, input and oracle
-run('tests/build_lib_test.m')     % after changing or adding a lib.slx block
+run('script/build_lib_logic.m')   % after changing a lib_logic block
+run('tests/build_lib_test.m')     % ... then its test
+run('script/build_lib_timers.m')  % after changing a timer block or the chart
+run('tests/build_timers_test.m')  % ... then its test
 ```
 
 ## Known gaps
@@ -241,5 +315,8 @@ run('tests/build_lib_test.m')     % after changing or adding a lib.slx block
 - `DEG2RAD` would need a 0.000001 step for < 1e-4 relative error.
 - Cross-family arithmetic is tested for the cases above only; add a row to `mixc`
   for any new combination a model relies on.
+- `Watchdog` compares IN with `==`: with a floating-point IN, tiny changes count as changes.
+- `build_lib_timers` arranges the charts with `applySFAutolayout` (MATLAB Agentic Toolkit);
+  without it the charts keep the generated geometry (correct, but crowded to read).
 - Units are not checked: `UScal0p01_s16` and `CurScal0p01_s16` are the same type to
   Simulink, so V + A compiles.

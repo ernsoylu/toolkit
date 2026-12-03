@@ -1,4 +1,4 @@
-%BUILD_LIB_TEST Build lib_test.slx: every lib.slx block (edge detectors with IC = 0/1,
+%BUILD_LIB_TEST Build lib_test.slx: every lib_logic.slx block (edge detectors with IC = 0/1,
 % SR latch in all dominance/IC variants, Q_not shown and hidden), the MAT input, MIL/SIL
 % harnesses, the oracle baseline and the "Library" test suite in toolkit_test.mldatx.
 % Re-run after changing a block (deletes and recreates everything).
@@ -26,7 +26,7 @@ t = (0:N-1)'*Ts;
 if bdIsLoaded(mdl), close_system(mdl,0); end
 f = fullfile(td,[mdl '.slx']); if isfile(f), delete(f); end
 new_system(mdl); set_param(mdl,'DataDictionary','toolkit_test.sldd');
-load_system('toolkit_test'); load_system('lib');
+load_system('toolkit_test'); load_system('lib_logic');
 cs = copy(getActiveConfigSet('toolkit_test')); cs.Name = 'ToolkitERT';
 attachConfigSet(mdl, cs, true); setActiveConfigSet(mdl, cs.Name);
 set_param(mdl,'StopTime',num2str((N-1)*Ts));
@@ -40,7 +40,7 @@ y0 = 50;
 for b = edges
     for ic = [0 1]
         nm = sprintf('%s_ic%d', b, ic);
-        add_block("lib/" + b, [mdl '/' nm], 'IC', num2str(ic), 'Position',[200 y0 260 y0+30]);
+        add_block("lib_logic/" + b, [mdl '/' nm], 'IC', num2str(ic), 'Position',[200 y0 260 y0+30]);
         add_line(mdl,'u/1',[nm '/1'],'autorouting','on');
         add_out(mdl, [nm '/1'], ['y_' nm], y0+8);
         prev = [logical(ic); u(1:end-1)];
@@ -54,7 +54,7 @@ for b = edges
 end
 for k = 1:size(latches,1)
     [nm, dom, ic, qn] = latches{k,:};
-    add_block('lib/SRLatch', [mdl '/' nm], 'Dominance',dom, 'IC',num2str(ic), 'ShowQnot',qn, ...
+    add_block('lib_logic/SRLatch', [mdl '/' nm], 'Dominance',dom, 'IC',num2str(ic), 'ShowQnot',qn, ...
         'Position',[200 y0 280 y0+50]);
     add_line(mdl,'S/1',[nm '/1'],'autorouting','on'); add_line(mdl,'R/1',[nm '/2'],'autorouting','on');
     Q = false(N,1); q = logical(ic);
