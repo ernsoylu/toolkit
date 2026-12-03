@@ -39,6 +39,17 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - Fixed-point multiply of decimal types: Product block with `RndMeth = 'Simplest'`
   (exact `trunc(x*y/10^n)`). Never a single Product with `Nearest` (up to 1.5 LSB off).
   Correctly rounded variant: exact wide product + Data Type Conversion (`mulx`).
+- Library blocks go in `lib/lib.slx` (masked subsystems, inherited sample time,
+  mask `Description` with the equation). Add each new block to `build_lib_test.m`
+  with an independent MATLAB oracle, then rerun it.
+- Optional ports (e.g. `SRLatch` Q_not): self-modifiable mask (`m.SelfModifiable =
+  'on'`), initialization code swaps a Terminator <-> Outport; skip the swap when
+  `bdroot` is the library. Choices that change logic (dominance) go through a
+  Constant driven by the mask, so generated code keeps only the selected variant.
+- Mask icon `text()` has no FontSize/FontWeight arguments: use `'texmode','on'` with
+  `\fontsize{14}\bf`. Check icons by rendering: `print('-s<model>','-dpng',file)`.
+- Never use `lib` as a variable name in scripts run in the base workspace: it shadows
+  `lib.slx` ("Block diagram 'lib' is shadowed by a variable").
 - Models: fixed-step discrete 0.01 s, single-tasking, ERT config copied from
   `toolkit_test` (see README "Code generation settings").
 
@@ -46,7 +57,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 
 1. `run('tests/build_types_test.m')` - rebuilds `toolkit_types_test`, its harnesses,
    input MAT and oracle MAT from the dictionaries.
-2. `runtests('tests/toolkit_test.mldatx')` - all 4 test cases must pass.
+2. `runtests('tests/toolkit_test.mldatx')` - all 6 test cases must pass.
 3. If `toolkit_test` config changes, recreate its harnesses (`sltest.harness.delete`
    / `create`): harnesses keep a copy of the config from creation time and fail with
    `MdlRefInconsistentOptimSettingsStr`.

@@ -1,0 +1,110 @@
+%BUILD_LIB_TEST Build lib_test.slx: every lib.slx block (edge detectors with IC = 0/1,
+% SR latch in all dominance/IC variants, Q_not shown and hidden), the MAT input, MIL/SIL
+% harnesses, the oracle baseline and the "Library" test suite in toolkit_test.mldatx.
+% Re-run after changing a block (deletes and recreates everything).
+% Oracles are written from the block definitions in MATLAB, not taken from simulation.
+
+proj = currentProject; td = fullfile(char(proj.RootFolder),'tests');
+mdl  = 'lib_test'; Ts = 0.01; N = 256;
+edges = ["RisingEdge","FallingEdge","Edge"];
+latches = { % instance        Dominance          IC  ShowQnot
+    'SRLatch_set_ic0'   'Set dominant'     0   'on'
+    'SRLatch_set_ic1'   'Set dominant'     1   'on'
+    'SRLatch_reset_ic0' 'Reset dominant'   0   'on'
+    'SRLatch_reset_ic1' 'Reset dominant'   1   'off'};   % Q_not hidden: one output only
+
+% ---- inputs. u: starts high (IC matters), 1-step pulses/gaps, long high/low, toggling.
+% S/R: starts with S = R = 1 (dominance from IC), then set/reset/hold/both from Q = 0
+% and Q = 1, then random: every (S, R, Q(k-1)) combination appears many times.
+u  = [1 1 0 0 1 0 1 0 0 0 1 1 1 0 1 1 0 0 0 1 0 1 0 1 0 1 1 0]';
+SR = [1 1; 0 0; 1 0; 0 0; 1 1; 0 0; 0 1; 0 0; 1 1; 1 0; 1 1; 0 1; 1 1; 0 0; 1 0; 1 0; 0 1; 0 1; 0 0];
+rng(2026); u = logical([u; randi([0 1], N-numel(u), 1)]);
+SR = logical([SR; randi([0 1], N-size(SR,1), 2)]); S = SR(:,1); R = SR(:,2);
+t = (0:N-1)'*Ts;
+
+% ---- model ----
+if bdIsLoaded(mdl), close_system(mdl,0); end
+f = fullfile(td,[mdl '.slx']); if isfile(f), delete(f); end
+new_system(mdl); set_param(mdl,'DataDictionary','toolkit_test.sldd');
+load_system('toolkit_test'); load_system('lib');
+cs = copy(getActiveConfigSet('toolkit_test')); cs.Name = 'ToolkitERT';
+attachConfigSet(mdl, cs, true); setActiveConfigSet(mdl, cs.Name);
+set_param(mdl,'StopTime',num2str((N-1)*Ts));
+inNames = ["u","S","R"];                                   % port order = Dataset order
+for k = 1:numel(inNames)
+    add_block('simulink/Sources/In1',[mdl '/' char(inNames(k))],'OutDataTypeStr','boolean', ...
+        'SampleTime',num2str(Ts),'Position',[50 100*k 80 100*k+14]);
+end
+Z = containers.Map();                                      % outport name -> expected data
+y0 = 50;
+for b = edges
+    for ic = [0 1]
+        nm = sprintf('%s_ic%d', b, ic);
+        add_block("lib/" + b, [mdl '/' nm], 'IC', num2str(ic), 'Position',[200 y0 260 y0+30]);
+        add_line(mdl,'u/1',[nm '/1'],'autorouting','on');
+        add_out(mdl, [nm '/1'], ['y_' nm], y0+8);
+        prev = [logical(ic); u(1:end-1)];
+        switch b
+            case "RisingEdge",  Z(['y_' nm]) = u & ~prev;
+            case "FallingEdge", Z(['y_' nm]) = ~u & prev;
+            case "Edge",        Z(['y_' nm]) = xor(u, prev);
+        end
+        y0 = y0 + 60;
+    end
+end
+for k = 1:size(latches,1)
+    [nm, dom, ic, qn] = latches{k,:};
+    add_block('lib/SRLatch', [mdl '/' nm], 'Dominance',dom, 'IC',num2str(ic), 'ShowQnot',qn, ...
+        'Position',[200 y0 280 y0+50]);
+    add_line(mdl,'S/1',[nm '/1'],'autorouting','on'); add_line(mdl,'R/1',[nm '/2'],'autorouting','on');
+    Q = false(N,1); q = logical(ic);
+    for i = 1:N
+        if strcmp(dom,'Set dominant'), q = S(i) || (q && ~R(i)); else, q = ~R(i) && (S(i) || q); end
+        Q(i) = q;
+    end
+    add_out(mdl, [nm '/1'], ['y_' nm '_Q'], y0+8); Z(['y_' nm '_Q']) = Q;
+    if strcmp(qn,'on'), add_out(mdl, [nm '/2'], ['y_' nm '_Qnot'], y0+30); Z(['y_' nm '_Qnot']) = ~Q; end
+    y0 = y0 + 80;
+end
+save_system(mdl, f); addFile(proj, f);
+
+ds = Simulink.SimulationData.Dataset;
+for v = {u, S, R; 'u','S','R'}, ds = ds.addElement(timeseries(v{1}, t, 'Name',v{2}), v{2}); end
+inFile = fullfile(td,'lib_test_input.mat'); save(inFile,'ds'); addFile(proj, inFile);
+
+% ---- harnesses ----
+sltest.harness.create(mdl,'Name',[mdl '_MIL'],'Source','Inport','Sink','Outport','Description','MIL harness');
+sltest.harness.create(mdl,'Name',[mdl '_SIL'],'Source','Inport','Sink','Outport','VerificationMode','SIL', ...
+    'Description','SIL harness (Model block in SIL mode)');
+save_system(mdl);
+
+% ---- oracle baseline: signal structure from a MIL run, values from Z ----
+h = [mdl '_MIL']; sltest.harness.load(mdl, h);
+o = sim(Simulink.SimulationInput(h).setExternalInput(ds)); close_system(h, 0);
+bl = o.yout;
+assert(bl.numElements == Z.Count, '%d outputs vs %d oracles', bl.numElements, Z.Count);
+for k = 1:bl.numElements
+    el = bl.getElement(k); v = el.Values; v.Data = Z(el.Name); el.Values = v; bl = bl.setElement(k, el);
+end
+blFile = fullfile(td,'lib_test_baseline.mat'); save(blFile,'bl'); addFile(proj, blFile);
+
+% ---- "Library" suite in toolkit_test.mldatx (recreated) ----
+tf = sltest.testmanager.load(fullfile(td,'toolkit_test.mldatx'));
+ts = getTestSuites(tf); old = ts(strcmp({ts.Name},'Library')); if ~isempty(old), remove(old); end
+ts = createTestSuite(tf,'Library');
+for mode = ["MIL","SIL"]
+    tc = createTestCase(ts,'baseline',"Lib_" + mode);
+    setProperty(tc,'Model',mdl,'HarnessOwner',mdl,'HarnessName',[mdl '_' char(mode)]);
+    tin = addInput(tc, inFile); map(tin, 0);                    % 0 = map by block name
+    bc = addBaselineCriteria(tc, blFile); bc.AbsTol = 0;
+end
+dflt = getTestCases(ts); dflt = dflt(~startsWith({dflt.Name},'Lib_')); for k = 1:numel(dflt), remove(dflt(k)); end
+saveToFile(tf);
+
+fprintf('%s: %d outputs (%d edge, %d latch), N=%d, %d rising / %d falling edges in u\n', mdl, Z.Count, ...
+    numel(edges)*2, Z.Count - numel(edges)*2, N, sum(u & ~[0; u(1:end-1)]), sum(~u & [0; u(1:end-1)]));
+
+function add_out(mdl, src, nm, y)
+add_block('simulink/Sinks/Out1',[mdl '/' nm],'Position',[400 y 430 y+14]);
+h = add_line(mdl, src, [nm '/1']); set_param(h,'Name',nm);
+end

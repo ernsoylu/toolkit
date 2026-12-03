@@ -69,7 +69,7 @@ for k = 1:numel(types)
     add_block('simulink/Ports & Subsystems/Subsystem', sub, 'Position',[x0+130 y0 x0+290 y0+30*numel(ops)]);
     delete_line(sub,'In1/1','Out1/1'); delete_block([sub '/In1']); delete_block([sub '/Out1']);
     add_block('simulink/Sources/In1',[sub '/x']); add_block('simulink/Sources/In1',[sub '/y']);
-    lib = struct('add',"simulink/Math Operations/Add",'sub',"simulink/Math Operations/Subtract", ...
+    blk = struct('add',"simulink/Math Operations/Add",'sub',"simulink/Math Operations/Subtract", ...
                  'mul',"simulink/Math Operations/Product",'div',"simulink/Math Operations/Divide", ...
                  'neg',"simulink/Math Operations/Unary Minus",'abs',"simulink/Math Operations/Abs");
     for op = ops
@@ -79,7 +79,7 @@ for k = 1:numel(types)
             % then one Nearest+Saturate conversion to T -> correctly rounded result.
             % ponytail: written as a decimal literal so the slope is exactly 10^-2k
             wide = sprintf('fixdt(%d,%d,1e-%d,0)', signed, min(2*nt.WordLength,64), 2*round(-log10(nt.Slope)));
-            add_block(lib.mul, [b '_prod'], 'OutDataTypeStr', wide, 'RndMeth','Nearest','SaturateOnIntegerOverflow','on');
+            add_block(blk.mul, [b '_prod'], 'OutDataTypeStr', wide, 'RndMeth','Nearest','SaturateOnIntegerOverflow','on');
             add_block('simulink/Signal Attributes/Data Type Conversion', b, 'OutDataTypeStr',T, ...
                 'RndMeth','Nearest','SaturateOnIntegerOverflow','on');
             add_line(sub,'x/1',[char(op) '_op_prod/1']); add_line(sub,'y/1',[char(op) '_op_prod/2']);
@@ -88,7 +88,7 @@ for k = 1:numel(types)
             add_line(sub,[char(op) '_op/1'],[char(op) '/1']);
             continue
         end
-        add_block(lib.(op), b, 'SaturateOnIntegerOverflow','on');
+        add_block(blk.(op), b, 'SaturateOnIntegerOverflow','on');
         if ismember(op,["add","sub","mul","div"])
             % mul: Simplest -> exact C division trunc(x*y/10^n), error < 1 LSB, cheapest code.
             % (Nearest on a single Product block is only approximated: up to 1.5 LSB.)
@@ -149,13 +149,13 @@ for k = 1:size(mixc,1)
     if strcmp(op,'mulx')                          % exact wide product, then one Nearest conversion
         wide = sprintf('fixdt(%d,%d,1e-%d,0)', strcmp(ntx.Signedness,'Signed') || strcmp(nty.Signedness,'Signed'), ...
             min(ntx.WordLength+nty.WordLength,64), dig(ntx)+dig(nty));
-        add_block(lib.mul,[sub '/prod'],'OutDataTypeStr',wide,'RndMeth','Nearest','SaturateOnIntegerOverflow','on');
+        add_block(blk.mul,[sub '/prod'],'OutDataTypeStr',wide,'RndMeth','Nearest','SaturateOnIntegerOverflow','on');
         add_block('simulink/Signal Attributes/Data Type Conversion',[sub '/op'],'OutDataTypeStr',zT, ...
             'RndMeth','Nearest','SaturateOnIntegerOverflow','on');
         add_line(sub,'x/1','prod/1'); add_line(sub,'y/1','prod/2'); add_line(sub,'prod/1','op/1');
     else
         rnd = 'Nearest'; if strcmp(op,'mul'), rnd = 'Simplest'; end
-        add_block(lib.(op),[sub '/op'],'OutDataTypeStr',zT,'RndMeth',rnd,'SaturateOnIntegerOverflow','on');
+        add_block(blk.(op),[sub '/op'],'OutDataTypeStr',zT,'RndMeth',rnd,'SaturateOnIntegerOverflow','on');
         add_line(sub,'x/1','op/1'); add_line(sub,'y/1','op/2');
     end
     add_line(sub,'op/1','z/1'); Simulink.BlockDiagram.arrangeSystem(sub);

@@ -26,9 +26,13 @@ tests/
   types_test_oracle.m       exact integer reference ("oracle"), same-type arithmetic
   mixed_test_oracle.m       exact reference for cross-family arithmetic
   types_test_check.m        pass/fail rules used by the DataTypes suite
+  lib_test.slx              every lib.slx block, MIL + SIL harnesses
+  build_lib_test.m          regenerates lib_test + input + baseline + "Library" suite
   types_test_key.m          scaling identity (signedness, word length, slope, bias)
 script/add_type_family.m   creates a type family in datatypes.sldd
-lib/                        reserved for libraries
+lib/
+  lib.slx                   top block library (Library Browser: "toolkit")
+  slblocks.m                registers lib.slx in the Library Browser
 work/                       cache + generated code (git-ignored)
 ```
 
@@ -165,6 +169,36 @@ The same block setups work when operands and result have different units and ste
 Results that need rounding (`mulx`, `div`, `add`) may resolve an exact .5 tie either
 way; everything else is bit-exact.
 
+## Block library (`lib/lib.slx`)
+
+Drag blocks from the Library Browser entry **toolkit** (links stay updated). All
+blocks are boolean in, boolean out, inherited sample time.
+
+**Edge detection**
+
+| Block | Output | Mask parameter |
+|-------|--------|----------------|
+| `RisingEdge` | `u AND NOT u(k-1)`: true for one step on false -> true | `IC` |
+| `FallingEdge` | `NOT u AND u(k-1)`: true for one step on true -> false | `IC` |
+| `Edge` | `u XOR u(k-1)`: true for one step on any change | `IC` |
+
+`IC` is the input value assumed before the first step (default 0). With `IC = 0`, an
+input that starts true gives a rising edge at t = 0; use `IC = 1` to suppress it.
+
+**Latch: `SRLatch`** (inputs S, R; output Q, optional Q_not)
+
+| Parameter | Options | Meaning |
+|-----------|---------|---------|
+| Dominance | **Reset dominant** (default), Set dominant | result when S and R are both true |
+| IC | 0 (default) / 1 | initial Q |
+| Show Q_not output | off (default) / on | adds output port `Q_not = NOT Q` |
+
+- Set dominant: `Q = S OR (Q(k-1) AND NOT R)`; reset dominant: `Q = NOT R AND (S OR Q(k-1))`.
+- Icon: inputs `S`/`R`, title **SR**, caption "set dominant" / "reset dominant".
+- Reset dominant is the default because "off wins" is the safe choice for most
+  enable/run latches. The selected variant is fixed at code generation: the code
+  contains only that equation.
+
 ## Code generation settings
 
 `ert.tlc`, ARM Cortex-M (`long long` enabled, portable word sizes for SIL),
@@ -185,6 +219,8 @@ results = runtests('tests/toolkit_test.mldatx')
 | Arithmetic | `SIL_vs_MIL_baseline` | generated code vs the same baseline |
 | DataTypes | `MIL_vs_oracle` | `toolkit_types_test` vs exact oracle (`types_test_check`) |
 | DataTypes | `SIL_vs_oracle` | generated code vs exact oracle |
+| Library | `Lib_MIL` | `lib_test` (edge blocks with IC 0/1, SR latch in all dominance/IC variants, Q_not shown and hidden) vs `lib_test_baseline.mat` (definitions above), zero tolerance |
+| Library | `Lib_SIL` | generated code vs the same baseline |
 
 Inputs run at 0.01 s for 2.55 s (DataTypes: 256 samples per distinct scaling, edge values
 min/max/0/+-1 step/+-1.0 crossed, plus random values).
@@ -193,6 +229,7 @@ After adding or changing a type or constant, regenerate the types test:
 
 ```matlab
 run('tests/build_types_test.m')   % rebuilds model, harnesses, input and oracle
+run('tests/build_lib_test.m')     % after changing or adding a lib.slx block
 ```
 
 ## Known gaps
