@@ -12,8 +12,8 @@ Simulink Test, and a C compiler for SIL (`mex -setup C`).
 ```
 toolkit.prj                 Simulink project (open this first)
 sldd/
-  datatypes.sldd            36 fixed-point types   -> datatype.h
-  externs.sldd              11 math constants      -> externs.h / externs.c
+  datatypes.sldd            264 fixed-point types  -> datatype.h
+  externs.sldd              13 math constants      -> externs.h / externs.c
   enums.sldd                enumerations (empty)
   toolkit.sldd              references datatypes + externs + enums
 tests/
@@ -35,10 +35,30 @@ dictionary that references it) to use all types and constants.
 ## Data types (`datatypes.sldd`)
 
 All types are `Simulink.NumericType` with `IsAlias = true`, `DataScope = Exported`,
-`HeaderFile = datatype.h`. Each family exists as `_u8 _s8 _u16 _s16 _u32 _s32`.
+`HeaderFile = datatype.h`. Each family exists as `_u8 _s8 _u16 _s16 _u32 _s32`,
+except `TimeScal` and `AbsTempScal` (unsigned only: `_u8 _u16 _u32`).
 
 | Family          | Step    | Example range                          |
 |-----------------|---------|----------------------------------------|
+| `TimeScal0p1`   | 0.1 s   | `TimeScal0p1_u16`: 0 .. 6553.5 s       |
+| `TimeScal0p01`  | 0.01 s  | `TimeScal0p01_u32`: 0 .. 42949672.95 s |
+| `TimeScal0p001` | 0.001 s | `TimeScal0p001_u32`: 0 .. 4294967.295 s|
+| `LenScal0p1`    | 0.1 m   | `LenScal0p1_s16`: -3276.8 .. 3276.7 m  |
+| `LenScal0p01`   | 0.01 m  | `LenScal0p01_s16`: -327.68 .. 327.67 m |
+| `LenScal0p001`  | 0.001 m | `LenScal0p001_s32`: -2147483.648 .. 2147483.647 m |
+| `LenScal0p0001` | 0.0001 m | `LenScal0p0001_s32`: -214748.3648 .. 214748.3647 m |
+| `LenScal0p00001`| 0.00001 m | `LenScal0p00001_s32`: -21474.83648 .. 21474.83647 m |
+| `UScal0p1` / `0p01` / `0p001`  | 0.1 / 0.01 / 0.001 V  | `UScal0p01_s16`: -327.68 .. 327.67 V   |
+| `uUScal0p1` / `0p01` / `0p001` | 0.1 / 0.01 / 0.001 mV | `uUScal0p1_s16`: -3276.8 .. 3276.7 mV  |
+| `EScal0p1` / `0p01` / `0p001`  | 0.1 / 0.01 / 0.001 J  | `EScal0p1_s32`: -214748364.8 .. 214748364.7 J |
+| `TempScal0p1` / `0p01` / `0p001`    | 0.1 / 0.01 / 0.001 degC | `TempScal0p01_s16`: -327.68 .. 327.67 degC |
+| `AbsTempScal0p1` / `0p01` / `0p001` | 0.1 / 0.01 / 0.001 K    | `AbsTempScal0p01_u16`: 0 .. 655.35 K |
+| `PresScal0p1` / `0p01` / `0p001`    | 0.1 / 0.01 / 0.001 Pa   | `PresScal0p1_u32`: 0 .. 429496729.5 Pa |
+| `bPresScal0p1` / `0p01` / `0p001`   | 0.1 / 0.01 / 0.001 bar  | `bPresScal0p001_u16`: 0 .. 65.535 bar |
+| `kPresScal0p1` / `0p01` / `0p001`   | 0.1 / 0.01 / 0.001 kPa  | `kPresScal0p1_u16`: 0 .. 6553.5 kPa |
+| `MPresScal0p1` / `0p01` / `0p001`   | 0.1 / 0.01 / 0.001 MPa  | `MPresScal0p001_u16`: 0 .. 65.535 MPa |
+| `CurScal0p1` / `0p01` / `0p001`     | 0.1 / 0.01 / 0.001 A    | `CurScal0p01_s16`: -327.68 .. 327.67 A |
+| `mCurScal0p1` / `0p01` / `0p001`    | 0.1 / 0.01 / 0.001 mA   | `mCurScal0p1_s16`: -3276.8 .. 3276.7 mA |
 | `IntScal`       | 1       | `IntScal_u8`: 0 .. 255                 |
 | `NumScal0p1`    | 0.1     | `NumScal0p1_u8`: 0.0 .. 25.5           |
 | `NumScal0p01`   | 0.01    | `NumScal0p01_s16`: -327.68 .. 327.67   |
@@ -74,7 +94,7 @@ error is below 1e-4, otherwise 32-bit. A 16-bit constant keeps a 16x16 multiply 
 
 ## Arithmetic rules
 
-Tested for all 36 types, MIL and SIL bit-identical:
+Tested for all 264 types, MIL and SIL bit-identical:
 
 | Operation | Block setup | Result |
 |-----------|-------------|--------|
@@ -125,8 +145,9 @@ run('tests/build_types_test.m')   % rebuilds model, harnesses, input and oracle
 ## Known gaps
 
 - Exact .5 ties may round either way with decimal steps (affects `mulx` only).
-- 8 types cannot represent 1.0 (8-bit `0p001`/`0p0001`/`0p00001`, 16-bit
-  `0p00001`); multiplying within these types only shrinks values.
+- 38 types cannot represent 1.0 (8-bit `0p001`/`0p0001`/`0p00001`, 16-bit
+  `0p00001`, in every family that has them, plus `TimeScal0p001_u8` and `AbsTempScal0p001_u8`);
+  multiplying within these types only shrinks values.
 - 32-bit decimal multiplication needs a 64-bit division (library call on Cortex-M).
 - `DEG2RAD` would need a 0.000001 step for < 1e-4 relative error.
 - `enums.sldd` is empty; mixed-family arithmetic (e.g. `0p1 x 0p01`) is not tested.

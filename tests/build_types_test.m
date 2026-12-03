@@ -23,6 +23,7 @@ cs = copy(getActiveConfigSet('toolkit_test')); cs.Name = 'ToolkitERT';
 attachConfigSet(mdl, cs, true); setActiveConfigSet(mdl, cs.Name);
 set_param(mdl,'SolverType','Fixed-step','Solver','FixedStepDiscrete','FixedStep',num2str(Ts), ...
     'SolverMode','SingleTasking','SampleTimeConstraint','Unconstrained','StopTime',num2str((N-1)*Ts));
+set_param(mdl,'IntegerSaturationMsg','none');   % inputs saturate on purpose (edge-value tests)
 
 for k = 1:numel(types)
     T = char(types(k)); nt = nts{k};
@@ -128,6 +129,12 @@ in = Simulink.SimulationInput(h); in = in.setExternalInput(ds);
 o = sim(in); close_system(h, 0);
 bl = o.yout; blFile = fullfile(td,'toolkit_types_test_oracle.mat'); save(blFile,'bl');
 make_types_oracle_baseline(blFile, inFile);
+
+% ---- re-map DataTypes test inputs: the stored mapping goes stale when inports change ----
+tf = sltest.testmanager.load(fullfile(td,'toolkit_test.mldatx'));
+ts = getTestSuites(tf); ts = ts(strcmp({ts.Name},'DataTypes')); tcs = getTestCases(ts);
+for k = 1:numel(tcs), tin = getInputs(tcs(k)); map(tin(1), 0); end   % 0 = map by block name
+saveToFile(tf);
 
 fprintf('%s: %d types, %d externs, %d inports, %d outports, N=%d\n', mdl, numel(types), numel(exts), ...
     numel(find_system(mdl,'SearchDepth',1,'BlockType','Inport')), numel(find_system(mdl,'SearchDepth',1,'BlockType','Outport')), N);

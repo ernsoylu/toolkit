@@ -12,6 +12,9 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - New type in `datatypes.sldd`: `fixdt(signed, wl, 1e-n, 0)` with `IsAlias = true`,
   `DataScope = 'Exported'`, `HeaderFile = 'datatype.h'`, Description with range.
   Name `NumScal0p<digits>_<u|s><wl>` / `IntScal_<u|s><wl>`; add all six variants.
+  Physical families put the unit in the Description (see README types table); all six
+  variants except `TimeScal`/`AbsTempScal` (unsigned only). Create families with
+  `add_type_family(family, qty, unit, digits, signs)` (`script/`), not by hand.
 - Write slopes as decimal literals (`1e-5`, `str2double('1e-5')`), never `10^-5` or
   `0.1*0.1`: they differ by 1 ulp and Simulink then rejects the data type match.
 - New constant in `externs.sldd`: `Simulink.Parameter`, `StorageClass = 'Custom'`,
@@ -56,3 +59,5 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - Avoid workspace variable names that shadow functions (`log`, `pi`, `e` ...) in
   `evaluate_matlab_code` snippets; the base workspace persists between calls.
 - MATLAB project `addFile` stages files in git automatically.
+- DataTypes test cases failing with no error message after an inport count change:
+  the `.mldatx` input mapping is stale. `build_types_test` re-maps it (`map(input,0)`).
