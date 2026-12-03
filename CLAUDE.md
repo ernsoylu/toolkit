@@ -12,9 +12,13 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - New type in `datatypes.sldd`: `fixdt(signed, wl, 1e-n, 0)` with `IsAlias = true`,
   `DataScope = 'Exported'`, `HeaderFile = 'datatype.h'`, Description with range.
   Name `NumScal0p<digits>_<u|s><wl>` / `IntScal_<u|s><wl>`; add all six variants.
-  Physical families put the unit in the Description (see README types table); all six
-  variants except `TimeScal`/`AbsTempScal` (unsigned only). Create families with
-  `add_type_family(family, qty, unit, digits, signs)` (`script/`), not by hand.
+  Physical families put the unit in the Description (see README types table); quantities
+  that cannot be negative are unsigned only. Create families with
+  `add_type_family(family, qty, unit, digits, signs)` (`script/`), not by hand, and add
+  a row to the README table.
+- The types test runs one subsystem per distinct scaling (`types_test_key`), not per
+  type; `types_test_check` fails any dictionary type whose scaling is not tested. A new
+  scaling (e.g. step 1e-6) therefore needs nothing extra: the rebuild picks it up.
 - Write slopes as decimal literals (`1e-5`, `str2double('1e-5')`), never `10^-5` or
   `0.1*0.1`: they differ by 1 ulp and Simulink then rejects the data type match.
 - New constant in `externs.sldd`: `Simulink.Parameter`, `StorageClass = 'Custom'`,
@@ -22,6 +26,14 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   `DefinitionFile = 'externs.c'`. Type: most precise 16-bit type if rel.err < 1e-4,
   else 32-bit (32-bit constants force 64-bit math). Record value/stored/rel.err in
   Description, then add a row to the README constants table.
+- Unit conversion constants (`WH2J`, `KMH2MS`, `DEGC2K` ...) follow the same constant
+  rule. Temperature is an offset (`DEGC2K`), not a factor.
+- New enum in `enums.sldd`: `Simulink.data.dictionary.EnumTypeDefinition`, storage
+  `uint8`, `DataScope = 'Exported'`, `HeaderFile = 'enums.h'`,
+  `AddClassNameToEnumNames = true`, first value = safe default. `appendEnumeral`
+  then `removeEnumeral(ed,1)` (drops the placeholder `enum1`).
+- New cross-family combination a model relies on: add a row to `mixc` in
+  `build_types_test.m` (oracle: `mixed_test_oracle`).
 - Dictionary chain: `toolkit_test.sldd -> toolkit.sldd -> {datatypes, externs, enums}`.
   Reference dictionaries by file name only.
 - Fixed-point multiply of decimal types: Product block with `RndMeth = 'Simplest'`
@@ -59,5 +71,11 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - Avoid workspace variable names that shadow functions (`log`, `pi`, `e` ...) in
   `evaluate_matlab_code` snippets; the base workspace persists between calls.
 - MATLAB project `addFile` stages files in git automatically.
+- `SimulationInput.setExternalInput(Dataset)` maps elements to inports by **position**,
+  not name: add Dataset elements in inport order (`_x` before `_y`). Two operands of
+  the same type swap silently.
+- "Unable to use definition of enumerated type ... defined externally": enum values
+  are still held in workspace variables (sim outputs). Clear them and
+  `Simulink.data.dictionary.closeAll`; fresh sessions / Test Manager are unaffected.
 - DataTypes test cases failing with no error message after an inport count change:
   the `.mldatx` input mapping is stale. `build_types_test` re-maps it (`map(input,0)`).

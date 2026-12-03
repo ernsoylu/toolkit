@@ -2,15 +2,20 @@ function make_types_oracle_baseline(blFile, inFile)
 %MAKE_TYPES_ORACLE_BASELINE Replace every signal of a captured baseline with oracle values.
 %   Keeps the captured signal metadata (names, paths, time) so Simulink Test can map it,
 %   but the data comes from types_test_oracle (exact math), not from the simulation.
-%   T_<op> signals -> types_test_oracle; ext_<NAME> -> extern value rounded to its type.
-S  = load(blFile); fn = fieldnames(S); bl = S.(fn{1});
+%   T_<op> signals -> types_test_oracle; ext_<NAME> -> extern value rounded to its type;
+%   mix_<case> -> S.mix (mixed_test_oracle, computed by build_types_test);
+%   enum_<Type>_<LIT> -> left as captured (types_test_check compares with enums.sldd).
+S  = load(blFile); bl = S.bl;
 ds = load(inFile).ds;
 dd = Simulink.data.dictionary.open('externs.sldd'); sec = getSection(dd,'Design Data');
 for k = 1:bl.numElements
     el = bl.getElement(k); v = el.Values; nm = string(el.Name);
+    if startsWith(nm,"enum_"), continue; end
     isFi = isfi(v.Data);                                 % IntScal types are logged as native ints
     if isFi, nt = numerictype(v.Data); else, nt = numerictype(fi(v.Data(1))); end
-    if startsWith(nm,"ext_")
+    if startsWith(nm,"mix_")
+        Z = S.mix([S.mix.name] == nm).Z;
+    elseif startsWith(nm,"ext_")
         p  = getValue(getEntry(sec, char(extractAfter(nm,"ext_"))));
         Z  = repmat(int64(storedInteger(fi(p.Value, nt, 'RoundingMethod','Nearest'))), numel(v.Time), 1);
     else
@@ -26,5 +31,5 @@ for k = 1:bl.numElements
     el.Values = v; bl = bl.setElement(k, el);
 end
 close(dd);
-S.(fn{1}) = bl; save(blFile, '-struct', 'S');
+S.bl = bl; save(blFile, '-struct', 'S');
 end
