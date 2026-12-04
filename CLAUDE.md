@@ -47,9 +47,11 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   signals, CRC and alive counter blocks in `lib_can.slx` (`script/build_lib_can.m`, also
   creates the `AliveStatus` enum), integer math (sin/cos/tan, atan2, asin/acos, angle <-> phase, sqrt, 1/sqrt, log2/ln, exp2/exp) in `lib_math.slx`
   (`script/build_lib_math.m`, test `build_math_test.m`), signal conditioning and control (PT1,
-  rate limiter, moving average, lookup, scaling, range / gradient checks, PI, integrator) in
+  rate limiter, moving average, 1-D / 2-D lookup, scaling, range / gradient checks, PI, integrator) in
   `lib_signal.slx` (`script/build_lib_signal.m`, test `build_signal_test.m`; types and real-world
-  parameters -> stored-integer constants in `lib/signal_mask_init.m`, all math int32 on stored integers). Bit fields (BitField*, CanSignal*)
+  parameters -> stored-integer constants in `lib/signal_mask_init.m`, all math int32 on stored integers;
+  blocks with a TaskRate set it as the SampleTime of their inports/delays; MATLAB Function cores loop over
+  `numel(x)` so vectors work; lib_logic/Hysteresis reuses the mask init, kind `'Hysteresis'`). Bit fields (BitField*, CanSignal*)
   share the engine `lib/field_mask_init.m`; masked blocks via `script/add_masked_block.m`. Masked subsystems, mask
   `Description` with the equation. Add each new block to its test (`build_lib_test.m` /
   `build_timers_test.m` + `timer_oracle.m`) with an independent MATLAB oracle, rerun it.
@@ -157,7 +159,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   conversion (overflow error) - sign-extend with `-1 - (s32)(~v AND m)`. Shift Arithmetic
   `Bidirectional`: positive = right, negative = left.
 - MAB naming/indexing in block contents: no MATLAB keywords/functions as port, block or
-  signal names (`data`, `set`, `inv`, `assign`, `align`, `hold`, `sign` ... are flagged);
+  signal names (`data`, `set`, `inv`, `assign`, `align`, `hold`, `sign`, `flip`, `reset`, `delta`, `mean`, a `Max` label ... are flagged, jc_0231 / jc_0222);
   Selector/Assignment `IndexMode = 'Zero-based'`. Switch: `Criteria = 'u2 ~= 0'` with a
   boolean control (jc_0141); make the boolean with a Data Type Conversion to `boolean`
   (x != 0), not Compare To Zero / Relational Operator (jc_0651 flags their output type);

@@ -33,6 +33,13 @@ T = { % instance  block       parameters                                       R
     'MOO_lock'  'MinOnOff'  {'PT','0.03','PT_off','0.06','IC','1','StartLocked','on'} 0 0 1 'MINONOFF'
     'MOO_in'    'MinOnOff'  {'StartLocked','on'}                               1  1  1  'MINONOFF'
     'WDG_a'     'Watchdog'  {'PT','0.06'}                                      1  0  1  'WDG'
+    'WDG_u16'   'Watchdog'  {'PT','0.09','WordLength','16'}                    0  0  1  'WDG'
+    'TOF_u16'   'TOF'       {'PT','0.05','WordLength','16'}                    1  0  1  'TOF'
+    'TP_u16'    'TP'        {'PT','0.05','WordLength','16'}                    0  0  1  'TP'
+    'TONR_u16'  'TONR'      {'PT','0.1','WordLength','16'}                     1  0  1  'TONR'
+    'DEB_u16'   'Debounce'  {'PT','0.03','PT_off','0.05','WordLength','16'}    0  0  1  'DEB'
+    'BLINK_u16' 'Blinker'   {'PT','0.03','PT_off','0.02','WordLength','16'}    0  0  1  'BLINK'
+    'MOO_u16'   'MinOnOff'  {'PT','0.05','PT_off','0.04','WordLength','16'}    0  0  1  'MINONOFF'
     'CORE_tof'  'TimerCore' {'Mode','TOF','PT','0.04'}                         0  0  1  'TOF'
     'CORE_deb'  'TimerCore' {'Mode','DEB','PT','0.02','PT_off','0.03','IC','1'} 0  0  1  'DEB'};
 

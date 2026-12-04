@@ -5,7 +5,8 @@ function c = signal_mask_init(blk, kind, p)
 %   expression; 8 or 16 bit, bias 0), converts real-world parameters to stored integers (the
 %   contents compute in int32 on stored integers), checks them, and sets the types of the
 %   contents (input port, output conversion) unless the block is in the locked library.
-%   Returns c, the constants the contents use (int32 / uint32 / logical).
+%   Returns c, the constants the contents use (int32 / uint32 / logical). Also used by
+%   lib_logic/Hysteresis (kind 'Hysteresis': thresholds exact in T, input type).
 %   In the library itself (no dictionary) unresolvable types fall back to int16.
 c = struct();
 switch kind
@@ -45,6 +46,20 @@ switch kind
         b = si(p.BP, t, 'BP', blk); chk(all(diff(b) > 0), blk, 'BP must be strictly increasing.');
         c.BPS = int32(b(:)'); c.TBS = int32(si(p.TB, ty, 'TB', blk)); c.TBS = c.TBS(:)';
         settype(blk, {'u', 'y_type'}, {t.name, ty.name});
+    case 'Lookup2D'
+        t1 = typ(p.T1, blk); t2 = typ(p.T2, blk); ty = typ(p.Ty, blk);
+        chk(isvector(p.BP1) && numel(p.BP1) >= 2 && isvector(p.BP2) && numel(p.BP2) >= 2, blk, ...
+            'BP1 and BP2 must be vectors with at least 2 elements.');
+        chk(isequal(size(p.Table), [numel(p.BP1) numel(p.BP2)]), blk, ...
+            sprintf('Table must be %d x %d (rows: BP1, columns: BP2).', numel(p.BP1), numel(p.BP2)));
+        b1 = si(p.BP1, t1, 'BP1', blk); b2 = si(p.BP2, t2, 'BP2', blk);
+        chk(all(diff(b1) > 0) && all(diff(b2) > 0), blk, 'BP1 and BP2 must be strictly increasing.');
+        c.BP1S = int32(b1(:)'); c.BP2S = int32(b2(:)'); c.TBL = int32(si(p.Table, ty, 'Table', blk));
+        settype(blk, {'u1', 'u2', 'y_type'}, {t1.name, t2.name, ty.name});
+    case 'Hysteresis'                                         % lib_logic: thresholds exact in T
+        t = typ(p.T, blk);
+        chk(si(p.Off, t, 'Off', blk) <= si(p.On, t, 'On', blk), blk, 'Off must be <= On.');
+        settype(blk, {'u'}, t.name);
     case 'LinearScale'
         t = typ(p.T, blk); ty = typ(p.Ty, blk);
         off = si(p.Offset, struct('s', t.s, 'lo', -65535, 'hi', 65535, 'name', t.name), 'Offset', blk);

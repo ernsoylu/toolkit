@@ -17,12 +17,13 @@ H16 = [W16, pat(16,N,1)];                                           % 2 words pe
 F8 = [B8, pat(8,N,4), pat(8,N,5), pat(8,N,6), pat(8,N,7)];         % CAN frame, 8 bytes
 S16 = typecast(pat(16,N,5), 'int16'); S32 = typecast(pat(32,N,6), 'int32');
 C16 = pat(16,N,8); C16(rand(N,1) > 0.15) = 0;                      % sparse clear requests
+C8 = pat(8,N,9); C8(rand(N,1) > 0.15) = 0; C32 = pat(32,N,10); C32(rand(N,1) > 0.15) = 0;
 [CNT, RX] = alive_stream(N, 14);                                    % received alive counter (Max 14)
 t = (0:N-1)'*Ts;
 src = struct('bits',{{'boolean',BITS}}, 'w32',{{'IntScal_u32',W32}}, 'w16',{{'IntScal_u16',W16}}, ...
              'w8',{{'IntScal_u8',W8}}, 'b8',{{'IntScal_u8',B8}}, 'h16',{{'IntScal_u16',H16}}, ...
              'f8',{{'IntScal_u8',F8}}, 's16',{{'IntScal_s16',S16}}, 's32',{{'IntScal_s32',S32}}, ...
-             'c16',{{'IntScal_u16',C16}}, 'cnt',{{'IntScal_u8',CNT}}, 'rx',{{'boolean',RX}});
+             'c16',{{'IntScal_u16',C16}}, 'c8',{{'IntScal_u8',C8}}, 'c32',{{'IntScal_u32',C32}}, 'cnt',{{'IntScal_u8',CNT}}, 'rx',{{'boolean',RX}});
 
 T = { % instance  block                       params                                                            port sources      post
     'P32'      'lib_bits/BitPack'          {'WordLength','32','NumBits','32'}                                     {'bits(1:32)'}     ''
@@ -46,6 +47,8 @@ T = { % instance  block                       params                            
     'BS32'     'lib_bits/ByteSwap'         {'WordLength','32'}                                                    {'w32'}            ''
     'BS16'     'lib_bits/ByteSwap'         {'WordLength','16'}                                                    {'w16'}            ''
     'ST16'     'lib_bits/StickyFlags'      {'WordLength','16','IC','0'}                                                      {'w16','c16'}      ''
+    'ST8'      'lib_bits/StickyFlags'      {'WordLength','8','IC','0'}                                                       {'w8','c8'}        ''
+    'ST32'     'lib_bits/StickyFlags'      {'WordLength','32','IC','5'}                                                      {'w32','c32'}      ''
     'FE_u'     'lib_bits/BitFieldExtract'  {'WordLength','32','StartBit','5','Length','11'}                       {'w32'}            ''
     'FE_s'     'lib_bits/BitFieldExtract'  {'WordLength','16','StartBit','3','Length','9','Signed','on'}          {'w16'}            ''
     'FE_s32'   'lib_bits/BitFieldExtract'  {'WordLength','32','StartBit','0','Length','32','Signed','on'}         {'w32'}            ''
@@ -68,6 +71,7 @@ T = { % instance  block                       params                            
     'C16_x'    'lib_can/Crc16'             {'StartValue','0','XorOut','0xFFFF'}                                       {'b8'}             ''
     'AC14'     'lib_can/AliveCounter'      {}                                                                     {}                 ''
     'AC255'    'lib_can/AliveCounter'      {'CounterMax','255'}                                                     {}                 ''
+    'AC_ts'    'lib_can/AliveCounter'      {'CounterMax','14','Ts','0.02'}                                          {}                 ''
     'AK3'      'lib_can/AliveCheck'        {'CounterMax','14','MaxDelta','3'}                                    {'cnt','rx'}       ''
     'AK1'      'lib_can/AliveCheck'        {'CounterMax','14','MaxDelta','1'}                                    {'cnt','rx'}       ''
     'RL32_5'   'lib_bits/Rotate'           {'WordLength','32','Direction','left','Bits','5'}                      {'w32'}            ''
@@ -232,7 +236,8 @@ switch blk
         z = cast(bitxor(c, xo), sprintf('uint%d', w));
     case 'AliveCounter'
         mx = 14; if isfield(p,'CounterMax'), mx = str2double(p.CounterMax); end
-        z = uint8(mod((0:N-1)', mx + 1));
+        n = N; if isfield(p,'Ts') && str2double(p.Ts) > 0, n = floor((N-1)*0.01/str2double(p.Ts) + 1e-9) + 1; end
+        z = uint8(mod((0:n-1)', mx + 1));                      % own sample time Ts: one count per Ts
     case 'AliveCheck'                                        % sequential definition, AliveStatus values
         mx = str2double(p.CounterMax); md = str2double(p.MaxDelta); cnt = double(X{1}); rx = X{2};
         z = zeros(N, 1); prev = 0; ok = false;               % 0 FIRST_MESSAGE 1 OK 2 OK_SOME_LOST 3 REPEATED 4 NO_NEW_DATA 5 WRONG_SEQUENCE

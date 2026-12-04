@@ -1,5 +1,6 @@
-%BUILD_SIGNAL_TEST Build signal_test.slx: every lib_signal block in two configurations (a scaled
-% signed type NumScal0p01_s16 and an unsigned integer IntScal_u16 "ADC" signal), the MAT input,
+%BUILD_SIGNAL_TEST Build signal_test.slx: every lib_signal block in two or more configurations (a
+% scaled signed type NumScal0p01_s16, an unsigned integer IntScal_u16 "ADC" signal, int8 / uint8,
+% a width-2 vector, TaskRate 0.02 on a 0.01 s input: the block samples at 0.02 s), the MAT input,
 % MIL/SIL harnesses, the oracle baseline and the "Signal" test suite in toolkit_test.mldatx.
 % Re-run after changing a lib_signal block (deletes and recreates everything).
 % Inputs: a (0.01 steps): rest, steps, ramp, then a random walk with jumps; b (counts 0 .. 4095):
@@ -23,6 +24,9 @@ while numel(B) < N
     B(end+1,1) = min(max(v, 0), 4095);                                %#ok<SAGROW>
 end
 Rr = rand(N,1) < 0.03; Rr(1:15) = false;
+C = zeros(N,1); C(1) = 0;                                   % int8: walk with jumps over the whole range
+for k = 2:N, st = randi([-6 6]); if rand < 0.06, st = randi([-120 120]); end, C(k) = min(max(C(k-1) + st, -128), 127); end
+V = [A, min(max(round(15000*sin(2*pi*(0:N-1)'/97)) + randi([-200 200], N, 1), -32000), 32000)];   % vector, 2 elements
 t = (0:N-1)'*Ts;
 
 % ---- instances: name, block, mask parameters, input sources
@@ -45,6 +49,24 @@ I = {
  'PI_a' 'PI'            {'T','NumScal0p01_s16','Ty','NumScal0p01_s16','Kp','2','Ki','0.5','YMin','-100','YMax','150'} {'a','r'}
  'PI_b' 'PI'            {'T','NumScal0p01_s16','Ty','IntScal_s16','Kp','0.35','Ki','3','YMin','-500','YMax','500'}   {'a','r'}
  'LI_a' 'LimitedIntegrator' {'T','NumScal0p01_s16','Ty','NumScal0p01_s16','K','1','Lo','-50','Hi','80','IC','10'} {'a','r'}
+ 'L2_ba' 'Lookup2D'     {'T1','IntScal_u16','T2','NumScal0p01_s16','Ty','NumScal0p01_s16','BP1','[200 1000 2500 3900]', ...
+                         'BP2','[-100 0 150]','Table','[-50 0 20; -10 5 40; 0 30 90; 10 60 120.5]'}          {'b','a'}
+ % TaskRate 0.02 (input at 0.01 s: sampled every second step)
+ 'LP_a2' 'LowPassPT1'   {'T','NumScal0p01_s16','Tau','0.1','TaskRate','0.02','IC','0'}                  {'a'}
+ 'PI_a2' 'PI'           {'T','NumScal0p01_s16','Ty','NumScal0p01_s16','Kp','2','Ki','0.5','TaskRate','0.02','YMin','-100','YMax','150'} {'a','r'}
+ % 8-bit
+ 'RL_c' 'RateLimiter'   {'T','int8','Rise','300','Fall','500','IC','0'}                                 {'c'}
+ 'MA_c' 'MovingAverage' {'T','int8','N','4','IC','-5'}                                                  {'c'}
+ 'LS_c' 'LinearScale'   {'T','int8','Ty','uint8','Gain','1.5','Offset','-100'}                          {'c'}
+ 'LI_c' 'LimitedIntegrator' {'T','int8','Ty','IntScal_s16','K','10','Lo','-100','Hi','300','IC','0'}    {'c','r'}
+ % width-2 vector (R scalar)
+ 'LU_v' 'Lookup1D'      {'T','NumScal0p01_s16','Ty','IntScal_s16','BP','[-100 0 100]','TB','[1000 0 -500]'} {'v'}
+ 'LS_v' 'LinearScale'   {'T','NumScal0p01_s16','Ty','IntScal_s16','Gain','-3','Offset','10.5'}          {'v'}
+ 'MA_v' 'MovingAverage' {'T','NumScal0p01_s16','N','4','IC','0'}                                        {'v'}
+ 'PI_v' 'PI'            {'T','NumScal0p01_s16','Ty','IntScal_s16','Kp','0.35','Ki','3','YMin','-500','YMax','500'} {'v','r'}
+ 'LI_v' 'LimitedIntegrator' {'T','NumScal0p01_s16','Ty','NumScal0p01_s16','K','1','Lo','-50','Hi','80','IC','10'} {'v','r'}
+ 'L2_v' 'Lookup2D'      {'T1','NumScal0p01_s16','T2','NumScal0p01_s16','Ty','IntScal_s16','BP1','[-200 0 200]', ...
+                         'BP2','[-100 100]','Table','[100 -100; 0 50; -80 120]'}                        {'v','v'}
 };
 
 % ---- oracles (stored integers of the outputs)
@@ -66,6 +88,20 @@ Z('y_GC_a') = gradchk(A, 5000);
 Z('y_PI_a') = pictl(A, Rr, [2 1], [1 200], -10000, 15000);     % Kp 2*0.01/0.01, Ki*Ts 0.5*0.01 = 1/200
 Z('y_PI_b') = pictl(A, Rr, [7 2000], [3 10000], -500, 500);    % Kp 0.35*0.01 = 7/2000, Ki*Ts 3*0.01*0.01 = 3/10000
 Z('y_LI_a') = limint(A, Rr, [1 100], -5000, 8000, 1000);       % K*Ts 1*0.01*0.01/0.01 = 1/100
+Z('y_L2_ba') = lookup2(B, A, [200 1000 2500 3900], [-10000 0 15000], [-5000 0 2000; -1000 500 4000; 0 3000 9000; 1000 6000 12050]);
+A2 = A(1:2:end); R2 = Rr(1:2:end);                             % TaskRate 0.02: every second input sample
+Z('y_LP_a2') = pt1(A2, 6, 0);                                  % N = 0.1/0.02 + 1
+Z('y_PI_a2') = pictl(A2, R2, [2 1], [1 100], -10000, 15000);   % Ki*Ts 0.5*0.02 = 1/100
+Z('y_RL_c') = ratelim(C, 3, 5, 0);                              % 300 /s * 0.01 = 3 steps
+Z('y_MA_c') = movavg(C, 4, -5);
+Z('y_LS_c') = sat(rnd((C + 100) * 3, 2), 0, 255);               % gain 1.5 = 3/2, uint8 saturates
+Z('y_LI_c') = limint(C, Rr, [1 10], -100, 300, 0);             % K*Ts 10*0.01 = 1/10
+Z('y_LU_v') = percol(@(u) lookup(u, [-10000 0 10000], [1000 0 -500]), V);
+Z('y_LS_v') = percol(@(u) sat(rnd((u - 1050) * -3, 100), -32768, 32767), V);
+Z('y_MA_v') = percol(@(u) movavg(u, 4, 0), V);
+Z('y_PI_v') = percol(@(u) pictl(u, Rr, [7 2000], [3 10000], -500, 500), V);
+Z('y_LI_v') = percol(@(u) limint(u, Rr, [1 100], -5000, 8000, 1000), V);
+Z('y_L2_v') = percol(@(u) lookup2(u, u, [-20000 0 20000], [-10000 10000], [100 -100; 0 50; -80 120]), V);
 
 % ---- model ----
 if bdIsLoaded(mdl), close_system(mdl,0); end
@@ -76,9 +112,10 @@ cs = copy(getActiveConfigSet('toolkit_test')); cs.Name = 'ToolkitERT';
 attachConfigSet(mdl, cs, true); setActiveConfigSet(mdl, cs.Name);
 set_param(cs,'IntegerOverflowMsg','error','IntegerSaturationMsg','error');   % library blocks must not overflow/saturate (toolkit_test allows both: corner-case tests)
 set_param(mdl,'StopTime',num2str((N-1)*Ts));
-inNames = {'a','b','r'}; inTypes = {'NumScal0p01_s16','IntScal_u16','boolean'};   % port order = Dataset order
-for k = 1:3
-    add_block('simulink/Sources/In1',[mdl '/' inNames{k}],'OutDataTypeStr',inTypes{k}, ...
+inNames = {'a','b','r','c','v'}; inTypes = {'NumScal0p01_s16','IntScal_u16','boolean','int8','NumScal0p01_s16'};   % port order = Dataset order
+inDims = {'1','1','1','1','2'};
+for k = 1:numel(inNames)
+    add_block('simulink/Sources/In1',[mdl '/' inNames{k}],'OutDataTypeStr',inTypes{k}, 'PortDimensions',inDims{k}, ...
         'SampleTime',num2str(Ts),'Position',[40 100*k 70 100*k+14]);
 end
 y0 = 40;
@@ -98,6 +135,9 @@ ds = Simulink.SimulationData.Dataset;
 ds = ds.addElement(timeseries(fa, t, 'Name','a'), 'a');
 ds = ds.addElement(timeseries(uint16(B), t, 'Name','b'), 'b');
 ds = ds.addElement(timeseries(Rr, t, 'Name','r'), 'r');
+ds = ds.addElement(timeseries(int8(C), t, 'Name','c'), 'c');
+fv = fi(zeros(N,2), numerictype(1, 16, nt.Slope, 0)); fv.int = int16(V);
+ds = ds.addElement(timeseries(fv, t, 'Name','v'), 'v');
 inFile = fullfile(td,'signal_test_input.mat'); save(inFile,'ds'); addFile(proj, inFile);
 
 % ---- harnesses ----
@@ -114,6 +154,7 @@ assert(bl.numElements == Z.Count, '%d outputs vs %d oracles', bl.numElements, Z.
 for k = 1:bl.numElements
     el = bl.getElement(k); v = el.Values; z = Z(el.Name); d = v.Data;
     assert(numel(d) == numel(z), '%s: %d values vs oracle %d', el.Name, numel(d), numel(z));
+    if ndims(d) == 3, z = permute(z, [2 3 1]); end              % vector outputs may log as w x 1 x N
     if isfi(d), d.int = reshape(z, size(d)); else, d = cast(reshape(z, size(d)), class(d)); end
     v.Data = d; el.Values = v; bl = bl.setElement(k, el);
 end
@@ -143,6 +184,31 @@ end
 function q = rnd(n, d)
 % n/d rounded half away from zero (exact for integers n, d)
 q = sign(n) .* floor((2*abs(n) + d) ./ (2*d));
+end
+
+function y = percol(f, U)
+% apply a scalar-signal oracle to each element (column) of a vector signal
+y = zeros(size(U)); for j = 1:size(U,2), y(:,j) = f(U(:,j)); end
+end
+
+function y = lookup2(u1, u2, bp1, bp2, tb)
+% along u1 in the two neighbouring columns (each rounded), then along u2 (rounded); clamped
+y = zeros(size(u1));
+for i = 1:numel(u1)
+    [k1, f1, d1] = seg(u1(i), bp1); [k2, f2, d2] = seg(u2(i), bp2);
+    r0 = itp(tb(k1,k2), tb(k1+1,k2), f1, d1); r1 = itp(tb(k1,k2+1), tb(k1+1,k2+1), f1, d1);
+    y(i) = itp(r0, r1, f2, d2);
+end
+end
+
+function [k, f, d] = seg(x, bp)
+k = max(1, min(numel(bp) - 1, find(bp <= x, 1, 'last'))); if isempty(k), k = 1; end
+d = bp(k+1) - bp(k); f = min(max(x - bp(k), 0), d);
+end
+
+function y = itp(y0, y1, f, d)
+% y0 + sign(y1 - y0) * round-half-up(|y1 - y0| * f / d), exact rational
+y = y0 + sign(y1 - y0) * floor((2*abs(y1 - y0)*f + d) / (2*d));
 end
 
 function y = sat(x, lo, hi)

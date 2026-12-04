@@ -73,22 +73,24 @@ ic01 = 'if ~(isscalar(IC) && any(IC == [0 1])), error(''lib_logic:IC'', ''%s: IC
 % Hysteresis: y = (u > On) OR (y(k-1) AND u >= Off)
 b = [L '/Hysteresis'];
 d = ['Two-point switch with hysteresis: y = (u > On) OR (y(k-1) AND u >= Off). y switches on above On, ' ...
-    'off below Off, holds in between. u any integer / fixed-point type (On, Off are converted to it); IC = initial y.'];
-add_masked_block(b, pos{1,2}, d, {'On','edit','Switch-on threshold On (y = 1 when u > On)','1',[]; ...
+    'off below Off, holds in between. u of type T (8/16-bit integer / fixed point, set in the mask); On, Off must ' ...
+    'be exact in T (mask error otherwise, no silent rounding). IC = initial y.'];
+add_masked_block(b, pos{1,2}, d, {'T','text','Data type of u (e.g. NumScal0p01_s16)','IntScal_s16',[]; ...
+    'On','edit','Switch-on threshold On (y = 1 when u > On)','1',[]; ...
     'Off','edit','Switch-off threshold Off <= On (y = 0 when u < Off)','0',[]; 'IC','edit','Initial y (0 or 1)','0',[]}, ...
-    sprintf(['if ~(isscalar(On) && isscalar(Off) && Off <= On), error(''lib_logic:Hysteresis'', ' ...
-    '''%%s: needs scalar thresholds with Off <= On.'', gcb); end\n%s'], ic01), ...
+    sprintf(['%% shared with lib_signal: lib/signal_mask_init.m (On / Off exact in T and in range, input type)\n' ...
+    'signal_mask_init(gcb, ''Hysteresis'', struct(''T'', T, ''On'', On, ''Off'', Off));\n%s'], ic01), ...
     sprintf(['plot([0.15 0.6 0.6 0.85],[0.25 0.25 0.75 0.75]); plot([0.85 0.4 0.4 0.15],[0.75 0.75 0.25 0.25]);\n' ...
-    'text(0.5,0.08,sprintf(''\\\\fontsize{7}off %%g / on %%g'', Off, On),''horizontalAlignment'',''center'',''texmode'',''on'');']), 'off');
+    'text(0.5,0.08,sprintf(''\\\\fontsize{7}off %%g / on %%g'', Off, On),''horizontalAlignment'',''center'',''texmode'',''on'');']), 'on');
 clear_contents(b);
 add_block('simulink/Sources/In1',[b '/u'],'Position',[30 78 60 92]);
 cmp(b, 'above_on', [140 30 200 60], '>', 'On'); cmp(b, 'above_off', [140 100 200 130], '>=', 'Off');
 add_block('simulink/Discrete/Unit Delay',[b '/y_prev'],'Position',[140 170 180 200],ud{:});
-addop([b '/hold'], [260 110 290 190], 'AND'); addop([b '/set_or_hold'], [350 35 380 165], 'OR');
+addop([b '/keep_on'], [260 110 290 190], 'AND'); addop([b '/set_or_hold'], [350 35 380 165], 'OR');
 add_block('simulink/Sinks/Out1',[b '/y'],'Position',[460 93 490 107]);
 nl(b,'u/1','above_on/1','u'); nl(b,'u/1','above_off/1','');
-nl(b,'above_on/1','set_or_hold/1','above_on'); nl(b,'above_off/1','hold/1','above_off');
-nl(b,'y_prev/1','hold/2','y_prev'); nl(b,'hold/1','set_or_hold/2','hold_y');
+nl(b,'above_on/1','set_or_hold/1','above_on'); nl(b,'above_off/1','keep_on/1','above_off');
+nl(b,'y_prev/1','keep_on/2','y_prev'); nl(b,'keep_on/1','set_or_hold/2','hold_y');
 nl(b,'set_or_hold/1','y/1','y'); nl(b,'set_or_hold/1','y_prev/1','');
 note(b, d, 'u (integer / fixed point)', 'y (boolean)');
 
@@ -131,7 +133,7 @@ addop([b '/hold_failed'], [850 285 880 365], 'AND'); addop([b '/confirm'], [930 
 add_block('simulink/Sinks/Out1',[b '/Failed'],'Position',[1030 253 1060 267]);
 add_block('simulink/Sinks/Out1',[b '/cnt'],'Position',[1030 143 1060 157],'Port','2');
 nl(b,'cnt_prev/1','add_inc/1','cnt_prev'); nl(b,'inc/1','add_inc/2','Inc');
-nl(b,'add_inc/1','limit_max/1','cnt_inc'); nl(b,'max_cnt/1','limit_max/2','Max');
+nl(b,'add_inc/1','limit_max/1','cnt_inc'); nl(b,'max_cnt/1','limit_max/2','max_count');
 nl(b,'limit_max/1','cnt_up/1','cnt_sat'); nl(b,'cnt_up/1','select/1','cnt_up');
 nl(b,'cnt_prev/1','limit_dec/1',''); nl(b,'dec/1','limit_dec/2','Dec');
 nl(b,'cnt_prev/1','sub_dec/1',''); nl(b,'limit_dec/1','sub_dec/2','dec_step');
@@ -157,12 +159,12 @@ add_block('simulink/Discrete/Unit Delay',[b '/T_prev'],'Position',[110 85 150 11
     'InitialCondition','0','SampleTime','-1','AttributesFormatString',ud{6});
 addop([b '/not_T_prev'], [200 85 230 115], 'NOT'); addop([b '/rise'], [280 45 310 105], 'AND');
 add_block('simulink/Discrete/Unit Delay',[b '/Q_prev'],'Position',[280 145 320 175],ud{:});
-addop([b '/flip'], [370 60 400 160], 'XOR'); addop([b '/not_R'], [370 225 400 255], 'NOT');
+addop([b '/toggled'], [370 60 400 160], 'XOR'); addop([b '/not_R'], [370 225 400 255], 'NOT');
 addop([b '/apply_R'], [460 100 490 240], 'AND');
 add_block('simulink/Sinks/Out1',[b '/Q'],'Position',[560 163 590 177]);
 nl(b,'T/1','rise/1','T'); nl(b,'T/1','T_prev/1',''); nl(b,'T_prev/1','not_T_prev/1','T_prev');
-nl(b,'not_T_prev/1','rise/2','not_T_prev'); nl(b,'rise/1','flip/1','rise'); nl(b,'Q_prev/1','flip/2','Q_prev');
-nl(b,'R/1','not_R/1','R'); nl(b,'flip/1','apply_R/1','flipped'); nl(b,'not_R/1','apply_R/2','not_R');
+nl(b,'not_T_prev/1','rise/2','not_T_prev'); nl(b,'rise/1','toggled/1','rise'); nl(b,'Q_prev/1','toggled/2','Q_prev');
+nl(b,'R/1','not_R/1','R'); nl(b,'toggled/1','apply_R/1','flipped'); nl(b,'not_R/1','apply_R/2','not_R');
 nl(b,'apply_R/1','Q/1','Q'); nl(b,'apply_R/1','Q_prev/1','');
 note(b, d, 'T, R (boolean)', 'Q (boolean)');
 
@@ -204,7 +206,7 @@ mm(b, 'limit_down', [680 110 710 170]);
 add_block('simulink/Math Operations/Sum',[b '/sub_down'],'Position',[750 40 780 150],'Inputs','+-', ...
     'AccumDataTypeStr','IntScal_u32','OutDataTypeStr','IntScal_u32');
 cst(b, 'zero', [750 180 790 200], '0', 'IntScal_u32');
-add_block('simulink/Signal Routing/Switch',[b '/reset'],'Position',[840 90 890 250],'Criteria','u2 ~= 0', ...
+add_block('simulink/Signal Routing/Switch',[b '/reset_sel'],'Position',[840 90 890 250],'Criteria','u2 ~= 0', ...
     'AttributesFormatString',sw_fmt());
 add_block('simulink/Signal Attributes/Data Type Conversion',[b '/CV_type'],'Position',[930 155 990 185], ...
     'OutDataTypeStr','IntScal_u16');
@@ -218,8 +220,8 @@ nl(b,'CV_prev/1','add_up/1','CV_prev'); nl(b,'up_u32/1','add_up/2','up_u32');
 nl(b,'add_up/1','limit_max/1','cv_up'); nl(b,'cv_max/1','limit_max/2','cv_max');
 nl(b,'limit_max/1','limit_down/1','cv_sat'); nl(b,'down_u32/1','limit_down/2','down_u32');
 nl(b,'limit_max/1','sub_down/1',''); nl(b,'limit_down/1','sub_down/2','down_step');
-nl(b,'zero/1','reset/1','zero'); nl(b,'R/1','reset/2','R'); nl(b,'sub_down/1','reset/3','cv_next');
-nl(b,'reset/1','CV_type/1','cv_wide'); nl(b,'CV_type/1','CV/1','CV'); nl(b,'CV_type/1','CV_prev/1','');
+nl(b,'zero/1','reset_sel/1','zero'); nl(b,'R/1','reset_sel/2','R'); nl(b,'sub_down/1','reset_sel/3','cv_next');
+nl(b,'reset_sel/1','CV_type/1','cv_wide'); nl(b,'CV_type/1','CV/1','CV'); nl(b,'CV_type/1','CV_prev/1','');
 nl(b,'CV_type/1','at_preset/1',''); nl(b,'at_preset/1','Q/1','Q');
 note(b, d, 'CU, CD, R (boolean)', 'Q (boolean), CV (IntScal_u16)');
 

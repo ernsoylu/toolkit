@@ -1,6 +1,6 @@
 %BUILD_LIB_TEST Build lib_test.slx: every lib_logic.slx block (edge detectors with IC = 0/1,
 % SR latch in all dominance/IC variants, Q_not shown and hidden; Hysteresis, FaultCounter and
-% Toggle in two parameter sets each; Counter (CU = u, CD = fault, R = Rst) with two presets, SampleHold
+% Toggle in two parameter sets each; RisingEdge, SRLatch and Counter with vector inputs; Counter (CU = u, CD = fault, R = Rst) with two presets, SampleHold
 % (u = x, trig = Rst) with IC 0/7, ValueChange on x and on the held value, Vote2oo3 on u/S/R, Median3 on
 % x / held / 20), the MAT input, MIL/SIL
 % harnesses, the oracle baseline and the "Library" test suite in toolkit_test.mldatx.
@@ -154,6 +154,29 @@ add_block('lib_logic/Median3', [mdl '/Median3'], 'Position',[200 y0 280 y0+86]);
 add_line(mdl,'x/1','Median3/1','autorouting','on'); add_line(mdl,'SampleHold_ic0/1','Median3/2','autorouting','on');
 add_line(mdl,'c20/1','Median3/3','autorouting','on');
 add_out(mdl, 'Median3/1', 'y_Median3', y0+36); Z('y_Median3') = int16(median(double([x, held, 20*ones(N,1)]), 2));
+y0 = y0 + 110;
+% ---- vector inputs (element-wise): width 4 / 2 through Mux blocks, R of Counter scalar
+mux(mdl, 'm_edge', {'u','S','R','fault'}, y0); add_block('lib_logic/RisingEdge', [mdl '/RisingEdge_vec'], 'Position',[300 y0 360 y0+30]);
+add_line(mdl, 'm_edge/1', 'RisingEdge_vec/1', 'autorouting','on'); add_out(mdl, 'RisingEdge_vec/1', 'y_RisingEdge_vec', y0+8);
+W = [u S R fault]; Z('y_RisingEdge_vec') = W & ~[false(1,4); W(1:end-1,:)]; y0 = y0 + 80;
+mux(mdl, 'm_set', {'S','u'}, y0); mux(mdl, 'm_rst', {'R','fault'}, y0+50);
+add_block('lib_logic/SRLatch', [mdl '/SRLatch_vec'], 'Position',[300 y0 380 y0+60]);
+add_line(mdl, 'm_set/1', 'SRLatch_vec/1', 'autorouting','on'); add_line(mdl, 'm_rst/1', 'SRLatch_vec/2', 'autorouting','on');
+Sv = [S u]; Rv = [R fault]; Q = false(N,2); q = false(1,2);
+for i = 1:N, q = ~Rv(i,:) & (Sv(i,:) | q); Q(i,:) = q; end            % reset dominant, IC 0
+add_out(mdl, 'SRLatch_vec/1', 'y_SRLatch_vec', y0+8); Z('y_SRLatch_vec') = Q; y0 = y0 + 110;
+mux(mdl, 'm_cu', {'u','S'}, y0); mux(mdl, 'm_cd', {'fault','R'}, y0+50);
+add_block('lib_logic/Counter', [mdl '/Counter_vec'], 'PV','3', 'Position',[300 y0 400 y0+100]);
+add_line(mdl, 'm_cu/1', 'Counter_vec/1', 'autorouting','on'); add_line(mdl, 'm_cd/1', 'Counter_vec/2', 'autorouting','on');
+add_line(mdl, 'Rst/1', 'Counter_vec/3', 'autorouting','on');
+CU = [u S]; CD = [fault R]; CV = zeros(N,2,'uint16'); cv = [0 0]; pu = [false false]; pd = pu;
+for i = 1:N
+    ru = CU(i,:) & ~pu; rd = CD(i,:) & ~pd; pu = CU(i,:); pd = CD(i,:);
+    cv = cv + (ru & ~rd) - (rd & ~ru); cv = max(cv, 0); if Rst(i), cv = [0 0]; end
+    CV(i,:) = cv;
+end
+add_out(mdl, 'Counter_vec/1', 'y_Counter_vec_Q', y0+20); Z('y_Counter_vec_Q') = CV >= 3;
+add_out(mdl, 'Counter_vec/2', 'y_Counter_vec_CV', y0+60); Z('y_Counter_vec_CV') = CV;
 save_system(mdl, f); addFile(proj, f);
 
 ds = Simulink.SimulationData.Dataset;
@@ -172,7 +195,9 @@ o = sim(Simulink.SimulationInput(h).setExternalInput(ds)); close_system(h, 0);
 bl = o.yout;
 assert(bl.numElements == Z.Count, '%d outputs vs %d oracles', bl.numElements, Z.Count);
 for k = 1:bl.numElements
-    el = bl.getElement(k); v = el.Values; v.Data = cast(Z(el.Name), class(v.Data)); el.Values = v; bl = bl.setElement(k, el);
+    el = bl.getElement(k); v = el.Values; z = Z(el.Name);
+    if ndims(v.Data) == 3, z = permute(z, [2 3 1]); end         % vector outputs may log as w x 1 x N
+    v.Data = cast(reshape(z, size(v.Data)), class(v.Data)); el.Values = v; bl = bl.setElement(k, el);
 end
 blFile = fullfile(td,'lib_test_baseline.mat'); save(blFile,'bl'); addFile(proj, blFile);
 
@@ -192,6 +217,11 @@ saveToFile(tf);
 
 fprintf('%s: %d outputs, N=%d, %d rising / %d falling edges in u, %d resets\n', mdl, Z.Count, N, ...
     sum(u & ~[0; u(1:end-1)]), sum(~u & [0; u(1:end-1)]), sum(Rst));
+
+function mux(mdl, nm, srcs, y)
+add_block('simulink/Signal Routing/Mux', [mdl '/' nm], 'Inputs', num2str(numel(srcs)), 'Position', [220 y 225 y+40]);
+for k = 1:numel(srcs), add_line(mdl, [srcs{k} '/1'], sprintf('%s/%d', nm, k), 'autorouting','on'); end
+end
 
 function add_out(mdl, src, nm, y)
 add_block('simulink/Sinks/Out1',[mdl '/' nm],'Position',[400 y 430 y+14]);

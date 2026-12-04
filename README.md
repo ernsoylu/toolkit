@@ -35,7 +35,7 @@ tests/
   build_bits_test.m         regenerates bits_test + input + baseline (bit-by-bit oracle) + "Bits" suite
   math_test.slx             lib_math blocks over 2^16 inputs each, MIL + SIL harnesses
   build_math_test.m         regenerates math_test + input + baseline (integer oracle) + "Math" suite
-  signal_test.slx           lib_signal blocks on a scaled and an unsigned signal, MIL + SIL harnesses
+  signal_test.slx           lib_signal blocks on scaled / unsigned / int8 / vector signals, TaskRate 0.02, MIL + SIL harnesses
   build_signal_test.m       regenerates signal_test + input + baseline (integer oracle) + "Signal" suite
   add_pil_case.m            PIL test case + ToolkitERT_PIL configuration set (called by the library builders)
   types_test_key.m          scaling identity (signedness, word length, slope, bias)
@@ -261,8 +261,10 @@ input that starts true gives a rising edge at t = 0; use `IC = 1` to suppress it
 **Hysteresis** (input u, output y)
 
 `y = (u > On) OR (y(k-1) AND u >= Off)`: on above `On`, off below `Off`, holds in between
-(at `u = On` / `u = Off` too). `u` is any integer or fixed-point type; `On` and `Off`
-(`Off <= On`, error `lib_logic:Hysteresis`) are converted to it by Compare To Constant.
+(at `u = On` / `u = Off` too). `u` has type `T` (mask; 8/16-bit integer / fixed point, the
+input port gets it); `On` and `Off` must be exact in `T` and in its range, `Off <= On`
+(mask error `lib_signal:param`, checked by `lib/signal_mask_init.m`), so a threshold is never
+rounded silently by the Compare To Constant blocks.
 `IC` = initial y (default 0).
 
 **FaultCounter** (input fault; outputs Failed, cnt `IntScal_u16`)
@@ -604,8 +606,11 @@ log2 table (1.03 LSB, 514 B), the exp2 table (1.46 LSB, clamped last entry) and 
 
 ### Signal (`lib_signal.slx`)
 
-Signal conditioning and control for 8- and 16-bit integer / fixed-point signals (bias 0),
-inherited sample time. Built by `script/build_lib_signal.m` (recreates the library).
+Signal conditioning and control for 8- and 16-bit integer / fixed-point signals (bias 0).
+Blocks with a `TaskRate` (LowPassPT1, RateLimiter, GradientCheck, PI, LimitedIntegrator) run at
+it (input ports and states have that sample time, like the timers), so the time constants always
+match the step; the others inherit their sample time. All blocks work element-wise on vectors
+(`R` scalar or as wide as the input). Built by `script/build_lib_signal.m` (recreates the library).
 
 - **Types in the mask:** `T` (input) and, where the output differs, `Ty`: a dictionary alias
   (`NumScal0p01_s16`, `IntScal_u16` ...), `int8/uint8/int16/uint16` or `fixdt(...)`. The input
@@ -626,6 +631,7 @@ inherited sample time. Built by `script/build_lib_signal.m` (recreates the libra
 | `RateLimiter` | u -> y | `y(k) = y(k-1) + min(max(u - y(k-1), -Fall*TaskRate), Rise*TaskRate)`; a setpoint ramp is Rise = Fall | Rise, Fall [unit/s], TaskRate, IC |
 | `MovingAverage` | u -> y | `S += u(k) - u(k-N)`, `y = S/N` (toward zero), any N 2 .. 1024 | N, IC (initial samples) |
 | `Lookup1D` | u -> y | linear interpolation between breakpoints `BP` (units of T, increasing) and table `TB` (units of Ty), interpolated part rounded half up in magnitude, clamped to `TB(1)` / `TB(end)` outside; linear search | T, Ty, BP, TB |
+| `Lookup2D` | u1, u2 -> y | bilinear map `Table(i, j)` at `(BP1(i), BP2(j))` (rows along u1, columns along u2), clamped on both axes; interpolated along u1 in the two neighbouring columns (each rounded half up in magnitude), then along u2: within 1 step of Ty of the exact bilinear value, exact on the grid lines | T1, T2, Ty, BP1, BP2, Table |
 | `LinearScale` | u -> y | `y = (u - Offset) * Gain`, rounded half away from zero, saturated to Ty (e.g. ADC counts -> physical value) | T, Ty, Gain (Ty per T), Offset (units of T) |
 | `RangeCheck` | u -> y, fault | `fault = u < Lo OR u > Hi`, `y = fault ? Subst : u` | Lo, Hi, Subst |
 | `GradientCheck` | u -> fault | `fault = \|u - u(k-1)\| > MaxRate*TaskRate`, never in the first step | MaxRate [unit/s], TaskRate |
@@ -637,7 +643,7 @@ inherited sample time. Built by `script/build_lib_signal.m` (recreates the libra
   increments are never lost. Limits: |input| <= 2^16, Kp as n/d with n <= 8192.
 - **Fault confirmation:** feed `RangeCheck` / `GradientCheck` faults into `FaultCounter` (lib_logic).
 - **Not done:** 32-bit signals (would need 64-bit products), PID derivative term, binary-search
-  lookup (linear search: n - 2 comparisons per step).
+  lookup (linear search: n - 2 comparisons per step per axis).
 
 ## Code generation settings
 
@@ -683,15 +689,15 @@ results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % only the 5 PIL
 | Arithmetic | `SIL_vs_MIL_baseline` | generated code vs the same baseline |
 | DataTypes | `MIL_vs_oracle` | `toolkit_types_test` vs exact oracle (`types_test_check`) |
 | DataTypes | `SIL_vs_oracle` | generated code vs exact oracle |
-| Library | `Lib_MIL` | `lib_test` (edge blocks with IC 0/1, SR latch in all dominance/IC variants, Q_not shown and hidden) vs `lib_test_baseline.mat` (definitions above), zero tolerance |
+| Library | `Lib_MIL` | `lib_test` (edge blocks with IC 0/1, SR latch in all dominance/IC variants, Q_not shown and hidden, every logic block, RisingEdge / SRLatch / Counter on vector inputs) vs `lib_test_baseline.mat` (definitions above), zero tolerance |
 | Library | `Lib_SIL` | generated code vs the same baseline |
-| Timers | `Timers_MIL` | `timers_test` (27 instances: every mode, PT literal / `Simulink.Parameter` / input port, TaskRate 0.01/0.02/0.1 and parameter, 16/32-bit, IC, start lock, R) vs `timer_oracle`, zero tolerance |
+| Timers | `Timers_MIL` | `timers_test` (34 instances: every mode, PT literal / `Simulink.Parameter` / input port, TaskRate 0.01/0.02/0.1 and parameter, 16/32-bit time in every mode, IC, start lock, R) vs `timer_oracle`, zero tolerance |
 | Timers | `Timers_SIL` | generated code vs the same baseline |
-| Bits | `Bits_MIL` | `bits_test` (57 instances: pack/unpack/join/split in every word length and format with N = 20 and 1, BitWrite, ByteSwap 16/32, StickyFlags, Rotate left/right 8/16/32 by 0 / 3 / 5 / 31, PopCount / Parity / FindFirstSet in every word length, field extract/insert unsigned / signed / 32-bit signed / scaled output, CAN unpack/pack Intel and Motorola, unsigned / signed / 32-bit, Crc8 J1850 / 8H2F / custom start value, Crc16 default / custom, AliveCounter CounterMax 14 / 255, AliveCheck MaxDelta 3 / 1 on a counter stream with gaps, repeats, jumps and out-of-range values; pack -> unpack round trip; inputs 0, max, walking 1/0, alternating, random) vs a bit-by-bit integer oracle, zero tolerance |
+| Bits | `Bits_MIL` | `bits_test` (60 instances: pack/unpack/join/split in every word length and format with N = 20 and 1, BitWrite, ByteSwap 16/32, StickyFlags 8/16/32, Rotate left/right 8/16/32 by 0 / 3 / 5 / 31, PopCount / Parity / FindFirstSet in every word length, field extract/insert unsigned / signed / 32-bit signed / scaled output, CAN unpack/pack Intel and Motorola, unsigned / signed / 32-bit, Crc8 J1850 / 8H2F / custom start value, Crc16 default / custom, AliveCounter CounterMax 14 / 255 and own sample time 0.02 s, AliveCheck MaxDelta 3 / 1 on a counter stream with gaps, repeats, jumps and out-of-range values; pack -> unpack round trip; inputs 0, max, walking 1/0, alternating, random) vs a bit-by-bit integer oracle, zero tolerance |
 | Bits | `Bits_SIL` | generated code vs the same baseline |
 | Math | `Math_MIL` | `math_test` (`SinCosLut`, `SinCosCordic`, `PhaseToAngle` on all 65536 phases, `AngleToPhase` on all 65536 angles, `Atan2Lut` / `Atan2Cordic` on 65536 pairs of `NumScal0p01_s16`: edge cases, every pair in -64..64, random; `SqrtBit` 16-bit on all 65536 values, `SqrtBit` 32-bit / `SqrtLut` / `RsqrtLut` / `RsqrtLutU32` / `Log2` / `Ln` (both methods) on 65536 u32 values: edges, squares and rounding boundaries, random; `Exp2` / `Exp2U32` on edges, every 4th fraction in [-1, 1), clamp boundaries, random; `Exp` / `ExpU32` on edges, the clamps, +-30 dense, full range; `Tan` on all phases; `Asin` / `Acos` on all 65536 `NumScal0p0001_s16` values) vs an int64 oracle (CORDICs with signed values and floor division, table interpolation, exact 1e-4 rounding, integer square root by search, shift-add log/exp with floor division), zero tolerance; the builder also checks the accuracy table above |
 | Math | `Math_SIL` | generated code vs the same baseline |
-| Signal | `Signal_MIL` | `signal_test` (17 instances: every lib_signal block on `NumScal0p01_s16` and `IntScal_u16` signals; gains 2, 7/2000, 3/10000, -3/100, 5; decreasing table segments, clamping at both ends, saturated and unsaturated PI, resets) vs an exact integer / rational oracle, zero tolerance |
+| Signal | `Signal_MIL` | `signal_test` (32 outputs: every lib_signal block on `NumScal0p01_s16` and `IntScal_u16` signals, int8 / uint8, width-2 vectors, TaskRate 0.02 on a 0.01 s input, Lookup2D on mixed types; gains 2, 7/2000, 3/10000, -3/100, 5; decreasing table segments, clamping at both ends, saturated and unsaturated PI, resets) vs an exact integer / rational oracle, zero tolerance |
 | Signal | `Signal_SIL` | generated code vs the same baseline |
 | Library, Timers, Bits, Math, Signal | `Lib_PIL`, `Timers_PIL`, `Bits_PIL`, `Math_PIL`, `Signal_PIL` (tag `PIL`) | generated code running on the selected PIL target board (RP2040 or ESP8266) vs the same baseline, zero tolerance (see below) |
 
