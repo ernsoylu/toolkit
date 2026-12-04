@@ -1,5 +1,6 @@
 %BUILD_LIB_TEST Build lib_test.slx: every lib_logic.slx block (edge detectors with IC = 0/1,
-% SR latch in all dominance/IC variants, Q_not shown and hidden), the MAT input, MIL/SIL
+% SR latch in all dominance/IC variants, Q_not shown and hidden; Hysteresis, FaultCounter and
+% Toggle in two parameter sets each), the MAT input, MIL/SIL
 % harnesses, the oracle baseline and the "Library" test suite in toolkit_test.mldatx.
 % Re-run after changing a block (deletes and recreates everything).
 % Oracles are written from the block definitions in MATLAB, not taken from simulation.
@@ -20,6 +21,16 @@ u  = [1 1 0 0 1 0 1 0 0 0 1 1 1 0 1 1 0 0 0 1 0 1 0 1 0 1 1 0]';
 SR = [1 1; 0 0; 1 0; 0 0; 1 1; 0 0; 0 1; 0 0; 1 1; 1 0; 1 1; 0 1; 1 1; 0 0; 1 0; 1 0; 0 1; 0 1; 0 0];
 rng(2026); u = logical([u; randi([0 1], N-numel(u), 1)]);
 SR = logical([SR; randi([0 1], N-size(SR,1), 2)]); S = SR(:,1); R = SR(:,2);
+% x (int16): hits the thresholds exactly (100 / -50 and their neighbours), then random jumps
+% across both, so y holds between them. fault: bursts of 1..12 steps (counters reach Max and
+% heal). Rst: sparse resets (Toggle mostly toggles)
+x = int16([0 100 101 100 0 -50 -51 -50 0 101 -50 -51 100 101]');
+x = [x; int16(randi([-120 170], N-numel(x), 1))];
+fault = false(0,1); v = true;
+while numel(fault) < N, fault = [fault; repmat(v, randi([1 12]), 1)]; v = ~v; end   %#ok<AGROW>
+fault = fault(1:N); Rst = rand(N,1) < 0.06; Rst(1:10) = false;     % no reset at first: IC visible
+hyst = {'Hysteresis_ic0' 100 -50 0; 'Hysteresis_ic1' 100 -50 1};      % On, Off, IC
+fc = {'FaultCounter_a' 3 1 12 0; 'FaultCounter_b' 1 2 5 2};           % Inc, Dec, Max, Heal
 t = (0:N-1)'*Ts;
 
 % ---- model ----
@@ -31,9 +42,10 @@ cs = copy(getActiveConfigSet('toolkit_test')); cs.Name = 'ToolkitERT';
 attachConfigSet(mdl, cs, true); setActiveConfigSet(mdl, cs.Name);
 set_param(cs,'IntegerOverflowMsg','error','IntegerSaturationMsg','error');   % library blocks must not overflow/saturate (toolkit_test allows both: corner-case tests)
 set_param(mdl,'StopTime',num2str((N-1)*Ts));
-inNames = ["u","S","R"];                                   % port order = Dataset order
+inNames = ["u","S","R","x","fault","Rst"];                % port order = Dataset order
+inTypes = ["boolean","boolean","boolean","IntScal_s16","boolean","boolean"];
 for k = 1:numel(inNames)
-    add_block('simulink/Sources/In1',[mdl '/' char(inNames(k))],'OutDataTypeStr','boolean', ...
+    add_block('simulink/Sources/In1',[mdl '/' char(inNames(k))],'OutDataTypeStr',char(inTypes(k)), ...
         'SampleTime',num2str(Ts),'Position',[50 100*k 80 100*k+14]);
 end
 Z = containers.Map();                                      % outport name -> expected data
@@ -67,10 +79,42 @@ for k = 1:size(latches,1)
     if strcmp(qn,'on'), add_out(mdl, [nm '/2'], ['y_' nm '_Qnot'], y0+30); Z(['y_' nm '_Qnot']) = ~Q; end
     y0 = y0 + 80;
 end
+for k = 1:size(hyst,1)
+    [nm, on, off, ic] = hyst{k,:};
+    add_block('lib_logic/Hysteresis', [mdl '/' nm], 'On',num2str(on), 'Off',num2str(off), 'IC',num2str(ic), ...
+        'Position',[200 y0 300 y0+60]);
+    add_line(mdl,'x/1',[nm '/1'],'autorouting','on');
+    Y = false(N,1); q = logical(ic);
+    for i = 1:N, q = x(i) > on || (q && x(i) >= off); Y(i) = q; end
+    add_out(mdl, [nm '/1'], ['y_' nm], y0+20); Z(['y_' nm]) = Y; y0 = y0 + 90;
+end
+for k = 1:size(fc,1)
+    [nm, inc, dec, mx, heal] = fc{k,:};
+    add_block('lib_logic/FaultCounter', [mdl '/' nm], 'Inc',num2str(inc), 'Dec',num2str(dec), 'Max',num2str(mx), ...
+        'Heal',num2str(heal), 'Position',[200 y0 320 y0+60]);
+    add_line(mdl,'fault/1',[nm '/1'],'autorouting','on');
+    F = false(N,1); C = zeros(N,1,'uint16'); c = 0; q = false;
+    for i = 1:N
+        if fault(i), c = min(c + inc, mx); else, c = max(c - dec, 0); end
+        if c >= mx, q = true; elseif c <= heal, q = false; end
+        F(i) = q; C(i) = c;
+    end
+    add_out(mdl, [nm '/1'], ['y_' nm '_Failed'], y0+10); Z(['y_' nm '_Failed']) = F;
+    add_out(mdl, [nm '/2'], ['y_' nm '_cnt'], y0+40); Z(['y_' nm '_cnt']) = C;
+    y0 = y0 + 90;
+end
+for ic = [0 1]
+    nm = sprintf('Toggle_ic%d', ic);
+    add_block('lib_logic/Toggle', [mdl '/' nm], 'IC',num2str(ic), 'Position',[200 y0 300 y0+76]);
+    add_line(mdl,'u/1',[nm '/1'],'autorouting','on'); add_line(mdl,'Rst/1',[nm '/2'],'autorouting','on');
+    Q = false(N,1); q = logical(ic); tp = false;
+    for i = 1:N, q = xor(q, u(i) && ~tp) && ~Rst(i); tp = u(i); Q(i) = q; end
+    add_out(mdl, [nm '/1'], ['y_' nm], y0+30); Z(['y_' nm]) = Q; y0 = y0 + 100;
+end
 save_system(mdl, f); addFile(proj, f);
 
 ds = Simulink.SimulationData.Dataset;
-for v = {u, S, R; 'u','S','R'}, ds = ds.addElement(timeseries(v{1}, t, 'Name',v{2}), v{2}); end
+for v = {u, S, R, x, fault, Rst; 'u','S','R','x','fault','Rst'}, ds = ds.addElement(timeseries(v{1}, t, 'Name',v{2}), v{2}); end
 inFile = fullfile(td,'lib_test_input.mat'); save(inFile,'ds'); addFile(proj, inFile);
 
 % ---- harnesses ----
@@ -85,7 +129,7 @@ o = sim(Simulink.SimulationInput(h).setExternalInput(ds)); close_system(h, 0);
 bl = o.yout;
 assert(bl.numElements == Z.Count, '%d outputs vs %d oracles', bl.numElements, Z.Count);
 for k = 1:bl.numElements
-    el = bl.getElement(k); v = el.Values; v.Data = Z(el.Name); el.Values = v; bl = bl.setElement(k, el);
+    el = bl.getElement(k); v = el.Values; v.Data = cast(Z(el.Name), class(v.Data)); el.Values = v; bl = bl.setElement(k, el);
 end
 blFile = fullfile(td,'lib_test_baseline.mat'); save(blFile,'bl'); addFile(proj, blFile);
 
@@ -103,8 +147,8 @@ add_pil_case(ts, mdl, 'Lib_PIL', inFile, blFile);       % RP2040 board, tag PIL
 dflt = getTestCases(ts); dflt = dflt(~startsWith({dflt.Name},'Lib_')); for k = 1:numel(dflt), remove(dflt(k)); end
 saveToFile(tf);
 
-fprintf('%s: %d outputs (%d edge, %d latch), N=%d, %d rising / %d falling edges in u\n', mdl, Z.Count, ...
-    numel(edges)*2, Z.Count - numel(edges)*2, N, sum(u & ~[0; u(1:end-1)]), sum(~u & [0; u(1:end-1)]));
+fprintf('%s: %d outputs, N=%d, %d rising / %d falling edges in u, %d resets\n', mdl, Z.Count, N, ...
+    sum(u & ~[0; u(1:end-1)]), sum(~u & [0; u(1:end-1)]), sum(Rst));
 
 function add_out(mdl, src, nm, y)
 add_block('simulink/Sinks/Out1',[mdl '/' nm],'Position',[400 y 430 y+14]);

@@ -227,7 +227,8 @@ annotation in every block (`Input:` / `Description:` / `Output:`, in that order)
 
 ### Logic (`lib_logic.slx`)
 
-Boolean in, boolean out, inherited sample time. Contents are rebuilt by
+Boolean in, boolean out (Hysteresis: any integer / fixed-point in; FaultCounter: also a
+count out), inherited sample time. Contents are rebuilt by
 `script/build_lib_logic.m` (masks are kept).
 
 **Edge detection**
@@ -254,6 +255,34 @@ input that starts true gives a rising edge at t = 0; use `IC = 1` to suppress it
 - Reset dominant is the default because "off wins" is the safe choice for most
   enable/run latches. The selected variant is fixed at code generation: the code
   contains only that equation.
+
+**Hysteresis** (input u, output y)
+
+`y = (u > On) OR (y(k-1) AND u >= Off)`: on above `On`, off below `Off`, holds in between
+(at `u = On` / `u = Off` too). `u` is any integer or fixed-point type; `On` and `Off`
+(`Off <= On`, error `lib_logic:Hysteresis`) are converted to it by Compare To Constant.
+`IC` = initial y (default 0).
+
+**FaultCounter** (input fault; outputs Failed, cnt `IntScal_u16`)
+
+Counts events, not time: a fault step adds `Inc` (saturating at `Max`), a fault-free step
+subtracts `Dec` (saturating at 0). `Failed` is set when `cnt >= Max` (confirmed) and cleared
+when `cnt <= Heal` (healed), held in between. Starts at cnt = 0, Failed = 0.
+
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| Inc / Dec | 1 / 1 | step up per fault / down per fault-free step (1 .. 65535) |
+| Max | 10 | confirm threshold and upper limit (1 .. 65535) |
+| Heal | 0 | heal threshold (0 .. Max-1) |
+
+The sum is done in u32, so the code has no overflow; a fault is confirmed after
+`ceil(Max/Inc)` consecutive fault steps.
+
+**Toggle** (inputs T, R; output Q)
+
+`Q = (Q(k-1) XOR rise) AND NOT R`, `rise = T AND NOT T(k-1)`: Q flips on each rising edge of
+T (push button on/off); R resets Q and wins over T. `T(k-1) = 0` before the first step,
+so T true at start toggles. `IC` = initial Q.
 
 ### Timers (`lib_timers.slx`)
 
