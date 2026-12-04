@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Find and flash an RP2040 over USB, without the BOOTSEL button.
+#   flash_uf2.sh --find              print "<port> <usb id> <name>" or "bootsel <block device>"; exit 1 if none
+#   flash_uf2.sh <file.uf2> [port]   flash, print the serial port of the new firmware
+# The board is found by its USB vendor id 2e8a (Raspberry Pi) in any state: Pico SDK firmware
+# (USB stdio, reboots to the bootloader on a 1200-baud open), MicroPython (2e8a:0005, entered
+# with machine.bootloader() from its REPL) or already in the bootloader (drive RPI-RP2).
+set -euo pipefail
+
+usb_prop() { udevadm info -q property -n "$1" | sed -n "s/^$2=//p"; }
+find_port() {                                                  # first 2e8a CDC port: "<port> <product id> <name>"
+    for p in /dev/ttyACM*; do
+        [ -e "$p" ] || continue
+        [ "$(usb_prop "$p" ID_VENDOR_ID)" = 2e8a ] || continue
+        echo "$p $(usb_prop "$p" ID_MODEL_ID) $(usb_prop "$p" ID_MODEL)"; return 0
+    done
+    return 1
+}
+find_drive() { lsblk -rpno NAME,LABEL | awk '$2=="RPI-RP2"{print $1; f=1; exit} END{exit !f}'; }
+wait_for() { for _ in $(seq 1 "$2"); do r=$($1) && { echo "$r"; return 0; }; sleep 0.2; done; return 1; }
+
+to_bootloader() {                                              # $1 port, $2 USB product id
+    if [ "$2" = 0005 ]; then                                   # MicroPython: Ctrl-C, then machine.bootloader()
+        python3 - "$1" <<'EOF'
+import os, sys, termios, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_NOCTTY)
+a = termios.tcgetattr(fd); a[0] = a[1] = a[3] = 0
+a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL; a[4] = a[5] = termios.B115200
+termios.tcsetattr(fd, termios.TCSANOW, a)
+os.write(fd, b'\x03\x03'); time.sleep(0.3)
+os.write(fd, b'\r\nimport machine; machine.bootloader()\r\n'); time.sleep(0.5)
+try: os.close(fd)
+except OSError: pass
+EOF
+    else
+        stty -F "$1" 1200 2>/dev/null || true                  # open at 1200 baud, close -> bootloader
+    fi
+}
+
+if [ "${1:-}" = --find ]; then
+    find_port && exit 0
+    d=$(find_drive) && { echo "bootsel $d"; exit 0; }
+    echo "no RP2040 found (USB vendor 2e8a): check the cable" >&2; exit 1
+fi
+
+uf2=$1; port=${2:-}
+dev=$(find_drive || true)
+if [ -z "$dev" ]; then
+    if [ -n "$port" ]; then pid=$(usb_prop "$port" ID_MODEL_ID)
+    else read -r port pid _ < <(find_port) || { echo "flash_uf2: no RP2040 found (USB vendor 2e8a): check the cable" >&2; exit 1; }; fi
+    to_bootloader "$port" "$pid"
+    dev=$(wait_for find_drive 50) || { echo "flash_uf2: $port did not enter the bootloader: hold BOOTSEL while plugging the board in" >&2; exit 1; }
+fi
+mnt=$(lsblk -no MOUNTPOINT "$dev" | head -1)
+if [ -z "$mnt" ]; then
+    udisksctl mount -b "$dev" >/dev/null
+    mnt=$(lsblk -no MOUNTPOINT "$dev" | head -1)
+fi
+cp "$uf2" "$mnt/" && sync || true                              # the drive vanishes when the copy completes
+line=$(wait_for find_port 50) || { echo "flash_uf2: no serial port after flashing" >&2; exit 1; }
+sleep 0.5
+echo "${line%% *}"

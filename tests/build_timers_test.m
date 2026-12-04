@@ -147,6 +147,7 @@ for md = ["MIL","SIL"]
     tin = addInput(tc, inFile); map(tin, 0);
     bc = addBaselineCriteria(tc, blFile); bc.AbsTol = 0;
 end
+add_pil_case(ts_, mdl, 'Timers_PIL', inFile, blFile);       % RP2040 board, tag PIL
 dflt = getTestCases(ts_); dflt = dflt(~startsWith({dflt.Name},'Timers_')); for k = 1:numel(dflt), remove(dflt(k)); end
 saveToFile(tf);
 fprintf('%s: %d instances, %d outputs, N=%d, %d IN edges, %d R steps\n', mdl, size(T,1), Z.Count, N, ...

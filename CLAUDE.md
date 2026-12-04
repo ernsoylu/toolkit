@@ -80,11 +80,38 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   build scripts set both back to error after copying the config - keep that line in new
   test builders.
 
+## PIL on the RP2040 (`pil/rp2040`, tag `PIL` in `toolkit_test.mldatx`)
+
+- Custom Embedded Coder PIL target, no support package (the installed MATLAB is R2025b base;
+  offline support packages in ~/Downloads are Update 7 and `mpm` refuses them). Setup:
+  `setup_rp2040_pil()` (Pico SDK in `~/pico/pico-sdk`, PlatformIO arm-none-eabi-gcc 12.3).
+- The four library builders add their `<Prefix>_PIL` case via `tests/add_pil_case.m` (attaches
+  `ToolkitERT_PIL`, tag `PIL`); keep that line in new library test builders. Without the board,
+  run the suite minus tag `PIL` (README "Running the tests"). Board: `rp2040pil.findBoard()`.
+- `PIL:pil:PILNoMatchingConfigs` (only TI/C2000 configs listed): the target registry was cached
+  before `pil/rp2040` was on the path. `script/project_startup.m` (project startup file) runs
+  `RTW.TargetRegistry.getInstance('reset')`; run it by hand if the project was opened otherwise.
+- PIL target selection `pil_target` (0 None / 1 RP2040 / 2 ESP8266 stub, a MATLAB pref): the
+  project startup opens a dialog on the desktop, which blocks MCP calls: set
+  `setenv('TOOLKIT_PIL_TARGET','RP2040')` before `openProject`. PIL cases start with
+  `pil_target('check')` in their pre-load callback (`add_pil_case`) and fail unless RP2040.
+- PIL needs `PortableWordSizes = 'off'` (on, the target code gets host 64-bit `long`/pointers and
+  the coder-assumption check fails) and `DenormalBehavior = 'FlushToZero'`; SIL needs portable
+  word sizes on, hence the separate configuration set and code folder (`work/codegen_pil`).
+- Toolchain from a copy of the host GNU toolchain: change options with
+  `bc.getOption(tool).setValue(...)`; `setOption(tool, coder.make.BuildItem(..))` drops the macro
+  (`CFLAGS`) and the makefile gets ` += $(_BASIC)` ("empty variable name").
+- External tools from MATLAB `system()`: prefix `env -u LD_LIBRARY_PATH` (MATLAB's libstdc++ is
+  older than picotool needs: `GLIBCXX_3.4.32 not found`).
+- `libpico_pil.a` is linked with `--whole-archive` (boot stage 2 is not referenced by symbol)
+  and `-Wl,-L work/pil_rp2040` (the SDK linker script includes `pico_flash_region.ld` from there).
+
 ## After changing types or constants
 
 1. `run('tests/build_types_test.m')` - rebuilds `toolkit_types_test`, its harnesses,
    input MAT and oracle MAT from the dictionaries.
-2. `runtests('tests/toolkit_test.mldatx')` - all test cases must pass (12: six suites x MIL/SIL).
+2. `runtests('tests/toolkit_test.mldatx')` - all test cases must pass (16: six suites x MIL/SIL,
+   plus 4 PIL cases tagged `PIL` that need the RP2040 board; without it select `~HasTag('PIL')`).
 3. If `toolkit_test` config changes, recreate its harnesses (`sltest.harness.delete`
    / `create`): harnesses keep a copy of the config from creation time and fail with
    `MdlRefInconsistentOptimSettingsStr`.

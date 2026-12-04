@@ -207,6 +207,7 @@ for mode = ["MIL","SIL"]
     tin = addInput(tc, inFile); map(tin, 0);                    % 0 = map by block name
     bc = addBaselineCriteria(tc, blFile); bc.AbsTol = 0;
 end
+add_pil_case(ts, mdl, 'Math_PIL', inFile, blFile);       % RP2040 board, tag PIL
 dflt = getTestCases(ts); dflt = dflt(~startsWith({dflt.Name},'Math_')); for k = 1:numel(dflt), remove(dflt(k)); end
 saveToFile(tf);
 fprintf('%s: %d outputs, N=%d\n', mdl, Z.Count, N);

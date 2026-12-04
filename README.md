@@ -20,7 +20,7 @@ tests/
   toolkit_test.sldd         references toolkit.sldd (used by both test models)
   toolkit_test.slx          arithmetic examples, MIL + SIL harnesses
   toolkit_types_test.slx    every distinct scaling x {add, sub, mul, div, mulx, neg, abs} + externs
-  toolkit_test.mldatx       Simulink Test file (suites Arithmetic, DataTypes, Library, Timers, Bits, Math)
+  toolkit_test.mldatx       Simulink Test file (suites Arithmetic, DataTypes, Library, Timers, Bits, Math; MIL, SIL, PIL)
   *.mat                     test inputs, baseline, oracle
   build_types_test.m        regenerates toolkit_types_test + input + oracle
   types_test_oracle.m       exact integer reference ("oracle"), same-type arithmetic
@@ -35,8 +35,11 @@ tests/
   build_bits_test.m         regenerates bits_test + input + baseline (bit-by-bit oracle) + "Bits" suite
   math_test.slx             lib_math blocks over 2^16 inputs each, MIL + SIL harnesses
   build_math_test.m         regenerates math_test + input + baseline (integer oracle) + "Math" suite
+  add_pil_case.m            PIL test case + ToolkitERT_PIL configuration set (called by the four library builders)
   types_test_key.m          scaling identity (signedness, word length, slope, bias)
 script/
+  project_startup.m         project startup: PIL target selection, reloads the coder target registry
+  pil_target.m              PIL target None / RP2040 / ESP8266 (stub): get, set, ask, check
   add_type_family.m         creates a type family in datatypes.sldd
   build_lib_logic.m         rebuilds the contents of the lib_logic blocks
   build_lib_timers.m        recreates lib_timers + lib_timers_core
@@ -57,7 +60,14 @@ lib/
   bits_mask_init.m          shared mask initialization of the bits blocks (builds the ports)
   field_mask_init.m         shared bit-field engine (BitField*, CanSignal*): builds the contents
   slblocks.m                registers lib.slx in the Library Browser
-work/                       cache + generated code (git-ignored)
+pil/rp2040/                 PIL target for an RP2040 board (Raspberry Pi Pico or compatible) over USB
+  setup_rp2040_pil.m          builds the Pico SDK platform library, registers the RP2040 toolchain
+  rtwTargetInfo.m             registers the toolchain and the PIL connectivity
+  +rp2040pil/                 connectivity config, launcher (flash), target application framework, paths, findBoard
+  rtiostream_pico_usb.c       rtiostream over the USB CDC port (target side)
+  flash_uf2.sh                finds the board by USB id, flashes a .uf2 without BOOTSEL
+  CMakeLists.txt, rtio_echo.c Pico SDK project (echo firmware: link bring-up + source of the link flags)
+work/                       cache + generated code (git-ignored; work/pil_rp2040, work/codegen_pil: PIL builds)
 ```
 
 Models link to dictionaries by file name. Link a model to `toolkit.sldd` (or a
@@ -561,7 +571,10 @@ should use `error`.
 
 ```matlab
 openProject('toolkit.prj')
-results = runtests('tests/toolkit_test.mldatx')
+results = runtests('tests/toolkit_test.mldatx')            % all 16 cases: MIL, SIL, PIL (RP2040 board on USB)
+results = run(testsuite('tests/toolkit_test.mldatx').selectIf( ...
+    ~matlab.unittest.selectors.HasTag('PIL')))            % without the board: the 12 MIL/SIL cases
+results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % only the 4 PIL cases
 ```
 
 | Suite | Test case | Checks |
@@ -578,6 +591,7 @@ results = runtests('tests/toolkit_test.mldatx')
 | Bits | `Bits_SIL` | generated code vs the same baseline |
 | Math | `Math_MIL` | `math_test` (`SinCosLut`, `SinCosCordic`, `PhaseToAngle` on all 65536 phases, `AngleToPhase` on all 65536 angles, `Atan2Lut` / `Atan2Cordic` on 65536 pairs of `NumScal0p01_s16`: edge cases, every pair in -64..64, random; `SqrtBit` 16-bit on all 65536 values, `SqrtBit` 32-bit / `SqrtLut` / `RsqrtLut` / `RsqrtLutU32` / `Log2` / `Ln` (both methods) on 65536 u32 values: edges, squares and rounding boundaries, random; `Exp2` / `Exp2U32` on edges, every 4th fraction in [-1, 1), clamp boundaries, random; `Exp` / `ExpU32` on edges, the clamps, +-30 dense, full range; `Tan` on all phases; `Asin` / `Acos` on all 65536 `NumScal0p0001_s16` values) vs an int64 oracle (CORDICs with signed values and floor division, table interpolation, exact 1e-4 rounding, integer square root by search, shift-add log/exp with floor division), zero tolerance; the builder also checks the accuracy table above |
 | Math | `Math_SIL` | generated code vs the same baseline |
+| Library, Timers, Bits, Math | `Lib_PIL`, `Timers_PIL`, `Bits_PIL`, `Math_PIL` (tag `PIL`) | generated code running on an RP2040 board vs the same baseline, zero tolerance (see below) |
 
 Inputs run at 0.01 s for 2.55 s (DataTypes: 256 samples per distinct scaling, edge values
 min/max/0/+-1 step/+-1.0 crossed, plus random values).
@@ -596,6 +610,51 @@ run('tests/build_bits_test.m')    % ... then the bits + CAN test
 run('script/build_lib_math.m')    % after changing a math block
 run('tests/build_math_test.m')    % ... then its test
 ```
+
+### PIL on an RP2040 (tag `PIL`)
+
+The library tests also run as processor-in-the-loop on an RP2040 (Cortex-M0+, no FPU, no
+hardware multiply-high or divide instruction: the code uses the SDK's ROM / divider routines),
+connected by USB. No MathWorks support package is needed: `pil/rp2040` is a custom Embedded Coder
+PIL target (`rtw.connectivity`).
+
+Prerequisites (once per machine): Pico SDK 2.1.1 (`git clone -b 2.1.1 https://github.com/raspberrypi/pico-sdk ~/pico/pico-sdk`,
+then `git submodule update --init lib/tinyusb`; other location: `PICO_SDK_PATH`),
+`arm-none-eabi-gcc` (default: the PlatformIO toolchain in `~/.platformio/packages/toolchain-gccarmnoneeabi`;
+other: `RP2040_GCC_BIN`), `cmake`, `make`, `libusb-1.0` headers (picotool is built by the SDK),
+`udisksctl`, and the user in `dialout`. Port: `/dev/ttyACM0` (other: `RP2040_PIL_PORT`).
+
+PIL target: the project startup (`script/project_startup.m`) asks for it in a dialog
+(0 None, 1 RP2040, 2 ESP8266; default = last choice). `TOOLKIT_PIL_TARGET=RP2040` (environment,
+also a number) skips the dialog; without a desktop the last choice is kept. The PIL cases run
+only with RP2040: with None they fail at pre-load ("PIL tests are disabled"), ESP8266 is a stub
+("not implemented yet").
+
+```matlab
+pil_target()                              % current target: 'None' | 'RP2040' | 'ESP8266'
+pil_target('RP2040')                      % set it (or pil_target(1)); kept across sessions
+setup_rp2040_pil()                        % once per machine (builders call it when needed)
+rp2040pil.findBoard()                     % where is it: "RP2040 on /dev/ttyACM0 (2e8a:000a Pico): app"
+results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')
+```
+
+About 4 minutes for the four PIL cases (each: build, flash, run; `Math_PIL` 83 s). The board is
+found by its USB vendor id (2e8a) in any state: PIL firmware, MicroPython (entered into the
+bootloader with `machine.bootloader()`) or already in the bootloader (RPI-RP2 drive); the
+launcher passes the port it comes back on to the host connection. `RP2040_PIL_PORT` forces a port.
+
+- **How it works:** each PIL case (`tests/add_pil_case.m`, called by the library builders)
+  runs the test model itself in PIL mode with its configuration set `ToolkitERT_PIL` (a copy of `ToolkitERT`: toolchain
+  `RP2040 GCC (Pico SDK) | gmake (64-bit Linux)`, `PortableWordSizes` off, `DenormalBehavior`
+  `FlushToZero` as on the target). The PIL application (generated code + PIL main) is linked
+  with `libpico_pil.a` (SDK runtime, USB stdio, TinyUSB, boot stage 2, `rtiostream_pico_usb.c`)
+  and the SDK's own link flags, converted to `.uf2` by picotool and flashed by `flash_uf2.sh`; the
+  host talks to it through MATLAB's serial rtiostream.
+- **Separate code folder:** PIL code goes to `work/codegen_pil` / `work/cache_pil` (pre-load
+  callback, restored by the cleanup callback): `_sharedutils` refuses a second configuration.
+- **Boot stage 2:** `boot2_generic_03h` (works with any QSPI flash chip, not only the Pico's W25Q).
+- **Other firmware** without a 1200-baud reset or a MicroPython REPL: hold BOOTSEL while
+  plugging the board in once.
 
 ## Known gaps
 
