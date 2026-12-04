@@ -67,7 +67,14 @@ pil/rp2040/                 PIL target for an RP2040 board (Raspberry Pi Pico or
   rtiostream_pico_usb.c       rtiostream over the USB CDC port (target side)
   flash_uf2.sh                finds the board by USB id, flashes a .uf2 without BOOTSEL
   CMakeLists.txt, rtio_echo.c Pico SDK project (echo firmware: link bring-up + source of the link flags)
-work/                       cache + generated code (git-ignored; work/pil_rp2040, work/codegen_pil: PIL builds)
+pil/esp8266/                PIL target for an ESP8266 board (NodeMCU / ESP-12 with a USB-serial bridge)
+  setup_esp8266_pil.m         builds the ESP8266_RTOS_SDK platform (idf.py), registers the ESP8266 toolchain
+  rtwTargetInfo.m             registers the toolchain and the PIL connectivity
+  +esp8266pil/                connectivity config, launcher (esptool flash), paths, findBoard
+  components/pil_rtio/        rtiostream over UART0 + app_main running the PIL main (target side)
+  CMakeLists.txt, main/, sdkconfig.defaults  SDK project (echo firmware: link bring-up + source of the link line)
+work/                       cache + generated code (git-ignored; work/pil_<target>: SDK builds,
+                            work/codegen_pil_<target>: PIL code, work/esp8266_py: SDK Python)
 ```
 
 Models link to dictionaries by file name. Link a model to `toolkit.sldd` (or a
@@ -571,7 +578,7 @@ should use `error`.
 
 ```matlab
 openProject('toolkit.prj')
-results = runtests('tests/toolkit_test.mldatx')            % all 16 cases: MIL, SIL, PIL (RP2040 board on USB)
+results = runtests('tests/toolkit_test.mldatx')            % all 16 cases: MIL, SIL, PIL (board of pil_target on USB)
 results = run(testsuite('tests/toolkit_test.mldatx').selectIf( ...
     ~matlab.unittest.selectors.HasTag('PIL')))            % without the board: the 12 MIL/SIL cases
 results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % only the 4 PIL cases
@@ -591,7 +598,7 @@ results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % only the 4 PIL
 | Bits | `Bits_SIL` | generated code vs the same baseline |
 | Math | `Math_MIL` | `math_test` (`SinCosLut`, `SinCosCordic`, `PhaseToAngle` on all 65536 phases, `AngleToPhase` on all 65536 angles, `Atan2Lut` / `Atan2Cordic` on 65536 pairs of `NumScal0p01_s16`: edge cases, every pair in -64..64, random; `SqrtBit` 16-bit on all 65536 values, `SqrtBit` 32-bit / `SqrtLut` / `RsqrtLut` / `RsqrtLutU32` / `Log2` / `Ln` (both methods) on 65536 u32 values: edges, squares and rounding boundaries, random; `Exp2` / `Exp2U32` on edges, every 4th fraction in [-1, 1), clamp boundaries, random; `Exp` / `ExpU32` on edges, the clamps, +-30 dense, full range; `Tan` on all phases; `Asin` / `Acos` on all 65536 `NumScal0p0001_s16` values) vs an int64 oracle (CORDICs with signed values and floor division, table interpolation, exact 1e-4 rounding, integer square root by search, shift-add log/exp with floor division), zero tolerance; the builder also checks the accuracy table above |
 | Math | `Math_SIL` | generated code vs the same baseline |
-| Library, Timers, Bits, Math | `Lib_PIL`, `Timers_PIL`, `Bits_PIL`, `Math_PIL` (tag `PIL`) | generated code running on an RP2040 board vs the same baseline, zero tolerance (see below) |
+| Library, Timers, Bits, Math | `Lib_PIL`, `Timers_PIL`, `Bits_PIL`, `Math_PIL` (tag `PIL`) | generated code running on the selected PIL target board (RP2040 or ESP8266) vs the same baseline, zero tolerance (see below) |
 
 Inputs run at 0.01 s for 2.55 s (DataTypes: 256 samples per distinct scaling, edge values
 min/max/0/+-1 step/+-1.0 crossed, plus random values).
@@ -611,7 +618,29 @@ run('script/build_lib_math.m')    % after changing a math block
 run('tests/build_math_test.m')    % ... then its test
 ```
 
-### PIL on an RP2040 (tag `PIL`)
+### PIL target selection (tag `PIL`)
+
+The project startup (`script/project_startup.m`) asks for the PIL target in a dialog
+(0 None, 1 RP2040, 2 ESP8266; default = last choice). `TOOLKIT_PIL_TARGET=ESP8266` (environment,
+also a number) skips the dialog; without a desktop the last choice is kept. With None the PIL
+cases fail at pre-load ("PIL tests are disabled").
+
+```matlab
+pil_target()                              % current target: 'None' | 'RP2040' | 'ESP8266'
+pil_target('ESP8266')                     % set it (or pil_target(2)); kept across sessions
+results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % the 4 PIL cases on that board
+```
+
+The PIL cases are the same for both boards: their pre-load callback `pil_target('check', mdl)`
+points the model's configuration set `ToolkitERT_PIL` (a copy of `ToolkitERT` with
+`PortableWordSizes` off) at the selected target (toolchain, hardware device, little endian,
+division rounds to zero, denormal behavior; runs the target's setup if its toolchain is missing)
+and sends the code to `work/codegen_pil_<target>` / `work/cache_pil_<target>` (restored to
+`work/codegen` by the cleanup callback): `_sharedutils` refuses a second configuration. The
+model is left with unsaved changes to that configuration set; saving it is harmless, the next
+pre-load sets it again.
+
+### PIL on an RP2040
 
 The library tests also run as processor-in-the-loop on an RP2040 (Cortex-M0+, no FPU, no
 hardware multiply-high or divide instruction: the code uses the SDK's ROM / divider routines),
@@ -624,16 +653,9 @@ then `git submodule update --init lib/tinyusb`; other location: `PICO_SDK_PATH`)
 other: `RP2040_GCC_BIN`), `cmake`, `make`, `libusb-1.0` headers (picotool is built by the SDK),
 `udisksctl`, and the user in `dialout`. Port: `/dev/ttyACM0` (other: `RP2040_PIL_PORT`).
 
-PIL target: the project startup (`script/project_startup.m`) asks for it in a dialog
-(0 None, 1 RP2040, 2 ESP8266; default = last choice). `TOOLKIT_PIL_TARGET=RP2040` (environment,
-also a number) skips the dialog; without a desktop the last choice is kept. The PIL cases run
-only with RP2040: with None they fail at pre-load ("PIL tests are disabled"), ESP8266 is a stub
-("not implemented yet").
-
 ```matlab
-pil_target()                              % current target: 'None' | 'RP2040' | 'ESP8266'
-pil_target('RP2040')                      % set it (or pil_target(1)); kept across sessions
-setup_rp2040_pil()                        % once per machine (builders call it when needed)
+pil_target('RP2040')
+setup_rp2040_pil()                        % once per machine (pre-load calls it when needed)
 rp2040pil.findBoard()                     % where is it: "RP2040 on /dev/ttyACM0 (2e8a:000a Pico): app"
 results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')
 ```
@@ -644,14 +666,12 @@ bootloader with `machine.bootloader()`) or already in the bootloader (RPI-RP2 dr
 launcher passes the port it comes back on to the host connection. `RP2040_PIL_PORT` forces a port.
 
 - **How it works:** each PIL case (`tests/add_pil_case.m`, called by the library builders)
-  runs the test model itself in PIL mode with its configuration set `ToolkitERT_PIL` (a copy of `ToolkitERT`: toolchain
-  `RP2040 GCC (Pico SDK) | gmake (64-bit Linux)`, `PortableWordSizes` off, `DenormalBehavior`
-  `FlushToZero` as on the target). The PIL application (generated code + PIL main) is linked
+  runs the test model itself in PIL mode with `ToolkitERT_PIL` set to the toolchain
+  `RP2040 GCC (Pico SDK) | gmake (64-bit Linux)`, device ARM Cortex-M, `DenormalBehavior`
+  `FlushToZero` as on the target. The PIL application (generated code + PIL main) is linked
   with `libpico_pil.a` (SDK runtime, USB stdio, TinyUSB, boot stage 2, `rtiostream_pico_usb.c`)
   and the SDK's own link flags, converted to `.uf2` by picotool and flashed by `flash_uf2.sh`; the
   host talks to it through MATLAB's serial rtiostream.
-- **Separate code folder:** PIL code goes to `work/codegen_pil` / `work/cache_pil` (pre-load
-  callback, restored by the cleanup callback): `_sharedutils` refuses a second configuration.
 - **Boot stage 2:** `boot2_generic_03h` (works with any QSPI flash chip, not only the Pico's W25Q).
 - **Other firmware** without a 1200-baud reset or a MicroPython REPL: hold BOOTSEL while
   plugging the board in once.

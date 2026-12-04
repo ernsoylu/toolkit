@@ -1,0 +1,12 @@
+# The UART carries only the PIL protocol: no logs (bootloader or app). The console stays on UART0
+# at the PIL baud rate (CONSOLE_UART_NONE does not build: the bootloader needs its baud rate).
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+CONFIG_LOG_DEFAULT_LEVEL_NONE=y
+CONFIG_LOG_BOOTLOADER_LEVEL_NONE=y
+# A PIL step may run long between host messages: no task watchdog
+CONFIG_ESP_TASK_WDT=n
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+CONFIG_ESP8266_DEFAULT_CPU_FREQ_160=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP=y

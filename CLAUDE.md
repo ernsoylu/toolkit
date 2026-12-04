@@ -80,7 +80,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   build scripts set both back to error after copying the config - keep that line in new
   test builders.
 
-## PIL on the RP2040 (`pil/rp2040`, tag `PIL` in `toolkit_test.mldatx`)
+## PIL on the RP2040 / ESP8266 (`pil/rp2040`, `pil/esp8266`, tag `PIL` in `toolkit_test.mldatx`)
 
 - Custom Embedded Coder PIL target, no support package (the installed MATLAB is R2025b base;
   offline support packages in ~/Downloads are Update 7 and `mpm` refuses them). Setup:
@@ -91,13 +91,27 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - `PIL:pil:PILNoMatchingConfigs` (only TI/C2000 configs listed): the target registry was cached
   before `pil/rp2040` was on the path. `script/project_startup.m` (project startup file) runs
   `RTW.TargetRegistry.getInstance('reset')`; run it by hand if the project was opened otherwise.
-- PIL target selection `pil_target` (0 None / 1 RP2040 / 2 ESP8266 stub, a MATLAB pref): the
+- PIL target selection `pil_target` (0 None / 1 RP2040 / 2 ESP8266, a MATLAB pref): the
   project startup opens a dialog on the desktop, which blocks MCP calls: set
-  `setenv('TOOLKIT_PIL_TARGET','RP2040')` before `openProject`. PIL cases start with
-  `pil_target('check')` in their pre-load callback (`add_pil_case`) and fail unless RP2040.
+  `setenv('TOOLKIT_PIL_TARGET','ESP8266')` before `openProject`. The PIL cases are shared: their
+  pre-load `pil_target('check', mdl)` fails on None, else sets toolchain / device / endianness /
+  division rounding / denormals in `ToolkitERT_PIL` (device first: it resets the others) and the
+  code folder `work/codegen_pil_<target>`. New per-target settings go in that function.
 - PIL needs `PortableWordSizes = 'off'` (on, the target code gets host 64-bit `long`/pointers and
-  the coder-assumption check fails) and `DenormalBehavior = 'FlushToZero'`; SIL needs portable
-  word sizes on, hence the separate configuration set and code folder (`work/codegen_pil`).
+  the coder-assumption check fails); denormals: RP2040 `FlushToZero`, ESP8266 `GradualUnderflow`
+  (libgcc soft float). SIL needs portable word sizes on, hence the separate configuration set and
+  code folders. A failed PIL build leaves a stale `_sharedutils`: clear the contents of
+  `work/codegen_pil_<target>` / `work/cache_pil_<target>`.
+- ESP8266: ESP8266_RTOS_SDK v3.4 (`~/esp/ESP8266_RTOS_SDK`, IDF build system) with its GCC 8.4
+  (`~/esp/xtensa-lx106-elf`); Python 3.12 venv `work/esp8266_py` (made with `uv`; system Python is
+  3.14, setuptools < 81 for `pkg_resources`). The SDK build needs `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`
+  (CMake 4 vs mbedtls), an existing `sdkconfig` file for `-DSDKCONFIG`, the console on UART0
+  (`CONSOLE_UART_NONE` does not build) and `-u pthread_include_pthread_cond_var_impl` (SDK bug:
+  it forces `..._cond_impl`). Restricting `COMPONENTS` breaks the link: build all.
+- ESP8266 link: the SDK libraries must come after the PIL objects: put them in the Linker build
+  tool's `Libraries` (-> `$(TOOLCHAIN_LIBS)`); a `TOOLCHAIN_LIBS` macro is overwritten by the
+  template's empty one and the link "succeeds" with an empty ELF (the launcher now rejects a
+  bin < 64 KB). Opening the CH340 port from MATLAB does not reset the board; pyserial does.
 - Toolchain from a copy of the host GNU toolchain: change options with
   `bc.getOption(tool).setValue(...)`; `setOption(tool, coder.make.BuildItem(..))` drops the macro
   (`CFLAGS`) and the makefile gets ` += $(_BASIC)` ("empty variable name").
@@ -111,7 +125,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 1. `run('tests/build_types_test.m')` - rebuilds `toolkit_types_test`, its harnesses,
    input MAT and oracle MAT from the dictionaries.
 2. `runtests('tests/toolkit_test.mldatx')` - all test cases must pass (16: six suites x MIL/SIL,
-   plus 4 PIL cases tagged `PIL` that need the RP2040 board; without it select `~HasTag('PIL')`).
+   plus 4 PIL cases tagged `PIL` that need the `pil_target` board; without it select `~HasTag('PIL')`).
 3. If `toolkit_test` config changes, recreate its harnesses (`sltest.harness.delete`
    / `create`): harnesses keep a copy of the config from creation time and fail with
    `MdlRefInconsistentOptimSettingsStr`.

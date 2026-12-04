@@ -46,5 +46,7 @@ work/codegen/
 # Code generation build folders created outside work/ (e.g. <model>_ert_rtw, <model>_grt_rtw)
 *_rtw/
 work/pil_rp2040/
-work/codegen_pil/
-work/cache_pil/
+work/codegen_pil_*/
+work/cache_pil_*/
+work/pil_esp8266/
+work/esp8266_py/
