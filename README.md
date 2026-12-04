@@ -35,7 +35,9 @@ tests/
   build_bits_test.m         regenerates bits_test + input + baseline (bit-by-bit oracle) + "Bits" suite
   math_test.slx             lib_math blocks over 2^16 inputs each, MIL + SIL harnesses
   build_math_test.m         regenerates math_test + input + baseline (integer oracle) + "Math" suite
-  add_pil_case.m            PIL test case + ToolkitERT_PIL configuration set (called by the four library builders)
+  signal_test.slx           lib_signal blocks on a scaled and an unsigned signal, MIL + SIL harnesses
+  build_signal_test.m       regenerates signal_test + input + baseline (integer oracle) + "Signal" suite
+  add_pil_case.m            PIL test case + ToolkitERT_PIL configuration set (called by the library builders)
   types_test_key.m          scaling identity (signedness, word length, slope, bias)
 script/
   project_startup.m         project startup: PIL target selection, reloads the coder target registry
@@ -216,8 +218,8 @@ way; everything else is bit-exact.
 
 Drag blocks from the Library Browser entry **toolkit** (links stay updated). `lib.slx`
 only holds the sub-libraries **Logic** (`lib_logic.slx`), **Timers**
-(`lib_timers.slx`), **Bits** (`lib_bits.slx`), **CAN** (`lib_can.slx`) and **Math**
-(`lib_math.slx`); its forwarding table redirects old `lib/RisingEdge` ... links to
+(`lib_timers.slx`), **Bits** (`lib_bits.slx`), **CAN** (`lib_can.slx`), **Math**
+(`lib_math.slx`) and **Signal** (`lib_signal.slx`); its forwarding table redirects old `lib/RisingEdge` ... links to
 `lib_logic`.
 
 Blocks follow MAB: inports left / outports right, orthogonal named lines (lines from
@@ -227,9 +229,9 @@ annotation in every block (`Input:` / `Description:` / `Output:`, in that order)
 
 ### Logic (`lib_logic.slx`)
 
-Boolean in, boolean out (Hysteresis: any integer / fixed-point in; FaultCounter: also a
-count out), inherited sample time. Contents are rebuilt by
-`script/build_lib_logic.m` (masks are kept).
+Boolean in, boolean out unless noted (Hysteresis, ValueChange, SampleHold, Median3: any
+integer / fixed-point signal; FaultCounter, Counter: also a count out), inherited sample time.
+Contents are rebuilt by `script/build_lib_logic.m` (masks are kept).
 
 **Edge detection**
 
@@ -283,6 +285,31 @@ The sum is done in u32, so the code has no overflow; a fault is confirmed after
 `Q = (Q(k-1) XOR rise) AND NOT R`, `rise = T AND NOT T(k-1)`: Q flips on each rising edge of
 T (push button on/off); R resets Q and wins over T. `T(k-1) = 0` before the first step,
 so T true at start toggles. `IC` = initial Q.
+
+**Counter** (inputs CU, CD, R; outputs Q, CV `IntScal_u16`)
+
+Up/down event counter after IEC 61131 CTUD: CV + 1 on a rising edge of CU, CV - 1 on a
+rising edge of CD, no change when both rise in the same step; CV saturates at 0 and
+65535 (sums in u32). R sets CV = 0 and wins. `Q = CV >= PV` (`PV` 1 .. 65535, default 10).
+Starts at CV = 0; CU and CD count as 0 before the first step. Tie CD to false for an
+up counter (CTU).
+
+**SampleHold** (inputs u, trig; output y)
+
+`y = trig ? u : y(k-1)`: follows u while trig is true, then keeps the last value. Any type;
+`IC` = y before the first sample. The loop gets u's type through a Data Type Duplicate.
+Put a `RisingEdge` before trig to sample once per event.
+
+**ValueChange** (input u; output y)
+
+`y = u ~= u(k-1)` for any type: the `Edge` counterpart for integer / fixed-point signals.
+`IC` = u before the first step.
+
+**Vote2oo3** (inputs a, b, c; output y) and **Median3** (inputs a, b, c; output y)
+
+`Vote2oo3`: `y = (a AND b) OR (b AND c) OR (a AND c)`, the majority of three boolean channels.
+`Median3`: `y = max(min(a, b), min(max(a, b), c))`, the mid value of three redundant
+sensors of one type; only MinMax blocks, so there is no arithmetic and no overflow.
 
 ### Timers (`lib_timers.slx`)
 
@@ -575,6 +602,43 @@ log2 table (1.03 LSB, 514 B), the exp2 table (1.46 LSB, clamped last entry) and 
 (1.04 LSB), degree 5-7 polynomials (>= 2.06 LSB, 5-7 mul), log2 by repeated squaring (3.14 LSB,
 16 mul) and 16-step shift-add (1.95 / 2.47 LSB).
 
+### Signal (`lib_signal.slx`)
+
+Signal conditioning and control for 8- and 16-bit integer / fixed-point signals (bias 0),
+inherited sample time. Built by `script/build_lib_signal.m` (recreates the library).
+
+- **Types in the mask:** `T` (input) and, where the output differs, `Ty`: a dictionary alias
+  (`NumScal0p01_s16`, `IntScal_u16` ...), `int8/uint8/int16/uint16` or `fixdt(...)`. The input
+  port gets type `T`, so a wrong type is a compile error.
+- **Arithmetic:** the input's stored integer in int32 (Data Type Conversion, Stored Integer),
+  integer math, back to the output type; no float, no 64-bit, no libm. Divisions are C `/`
+  (int32 rounds toward zero, uint32 floor).
+- **Parameters** are real-world values. `lib/signal_mask_init.m` converts them to stored
+  integers and rejects (mask error, id `lib_signal:param`) values that are not a multiple of the
+  type's step, outside its range, or would overflow. Rates are per second with `TaskRate` (the
+  block's sample time), rounded to whole steps per task step. Gains in stored integers are used as
+  fractions n/d (best continued-fraction approximation, relative error < 1e-4, else an error that
+  asks for other types).
+
+| Block | Ports | Output | Parameters |
+|-------|-------|--------|------------|
+| `LowPassPT1` | u -> y | `y(k) = y(k-1) + (u - y(k-1))/N`, `N = round(Tau/TaskRate) + 1`, kept as `x = N*y`: `x += u - x/N`, `y = x/N` (toward zero); constant u gives y = u exactly | Tau (N <= 16384), TaskRate, IC |
+| `RateLimiter` | u -> y | `y(k) = y(k-1) + min(max(u - y(k-1), -Fall*TaskRate), Rise*TaskRate)`; a setpoint ramp is Rise = Fall | Rise, Fall [unit/s], TaskRate, IC |
+| `MovingAverage` | u -> y | `S += u(k) - u(k-N)`, `y = S/N` (toward zero), any N 2 .. 1024 | N, IC (initial samples) |
+| `Lookup1D` | u -> y | linear interpolation between breakpoints `BP` (units of T, increasing) and table `TB` (units of Ty), interpolated part rounded half up in magnitude, clamped to `TB(1)` / `TB(end)` outside; linear search | T, Ty, BP, TB |
+| `LinearScale` | u -> y | `y = (u - Offset) * Gain`, rounded half away from zero, saturated to Ty (e.g. ADC counts -> physical value) | T, Ty, Gain (Ty per T), Offset (units of T) |
+| `RangeCheck` | u -> y, fault | `fault = u < Lo OR u > Hi`, `y = fault ? Subst : u` | Lo, Hi, Subst |
+| `GradientCheck` | u -> fault | `fault = \|u - u(k-1)\| > MaxRate*TaskRate`, never in the first step | MaxRate [unit/s], TaskRate |
+| `PI` | e, R -> y | `y = sat(Kp*e + I)`, `I = sat(I + Ki*TaskRate*e)` in [YMin, YMax] (anti-windup by clamping), R: I = 0 | T, Ty, Kp, Ki [1/s], TaskRate, YMin, YMax |
+| `LimitedIntegrator` | u, R -> y | `y = sat(y + K*TaskRate*u, Lo, Hi)`, R: y = IC | T, Ty, K [1/s], TaskRate, Lo, Hi, IC |
+
+- **PI / LimitedIntegrator:** the integrator is exact: `A = sum of e * n` on stored integers (n/d =
+  Ki*TaskRate in stored-integer units, n <= 4096, d <= 16384), `I = A / d` rounded, so small
+  increments are never lost. Limits: |input| <= 2^16, Kp as n/d with n <= 8192.
+- **Fault confirmation:** feed `RangeCheck` / `GradientCheck` faults into `FaultCounter` (lib_logic).
+- **Not done:** 32-bit signals (would need 64-bit products), PID derivative term, binary-search
+  lookup (linear search: n - 2 comparisons per step).
+
 ## Code generation settings
 
 `ert.tlc`, ARM Cortex-M (`long long` enabled, portable word sizes for SIL),
@@ -607,10 +671,10 @@ should use `error`.
 
 ```matlab
 openProject('toolkit.prj')
-results = runtests('tests/toolkit_test.mldatx')            % all 16 cases: MIL, SIL, PIL (board of pil_target on USB)
+results = runtests('tests/toolkit_test.mldatx')            % all 19 cases: MIL, SIL, PIL (board of pil_target on USB)
 results = run(testsuite('tests/toolkit_test.mldatx').selectIf( ...
-    ~matlab.unittest.selectors.HasTag('PIL')))            % without the board: the 12 MIL/SIL cases
-results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % only the 4 PIL cases
+    ~matlab.unittest.selectors.HasTag('PIL')))            % without the board: the 14 MIL/SIL cases
+results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % only the 5 PIL cases
 ```
 
 | Suite | Test case | Checks |
@@ -627,7 +691,9 @@ results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % only the 4 PIL
 | Bits | `Bits_SIL` | generated code vs the same baseline |
 | Math | `Math_MIL` | `math_test` (`SinCosLut`, `SinCosCordic`, `PhaseToAngle` on all 65536 phases, `AngleToPhase` on all 65536 angles, `Atan2Lut` / `Atan2Cordic` on 65536 pairs of `NumScal0p01_s16`: edge cases, every pair in -64..64, random; `SqrtBit` 16-bit on all 65536 values, `SqrtBit` 32-bit / `SqrtLut` / `RsqrtLut` / `RsqrtLutU32` / `Log2` / `Ln` (both methods) on 65536 u32 values: edges, squares and rounding boundaries, random; `Exp2` / `Exp2U32` on edges, every 4th fraction in [-1, 1), clamp boundaries, random; `Exp` / `ExpU32` on edges, the clamps, +-30 dense, full range; `Tan` on all phases; `Asin` / `Acos` on all 65536 `NumScal0p0001_s16` values) vs an int64 oracle (CORDICs with signed values and floor division, table interpolation, exact 1e-4 rounding, integer square root by search, shift-add log/exp with floor division), zero tolerance; the builder also checks the accuracy table above |
 | Math | `Math_SIL` | generated code vs the same baseline |
-| Library, Timers, Bits, Math | `Lib_PIL`, `Timers_PIL`, `Bits_PIL`, `Math_PIL` (tag `PIL`) | generated code running on the selected PIL target board (RP2040 or ESP8266) vs the same baseline, zero tolerance (see below) |
+| Signal | `Signal_MIL` | `signal_test` (17 instances: every lib_signal block on `NumScal0p01_s16` and `IntScal_u16` signals; gains 2, 7/2000, 3/10000, -3/100, 5; decreasing table segments, clamping at both ends, saturated and unsaturated PI, resets) vs an exact integer / rational oracle, zero tolerance |
+| Signal | `Signal_SIL` | generated code vs the same baseline |
+| Library, Timers, Bits, Math, Signal | `Lib_PIL`, `Timers_PIL`, `Bits_PIL`, `Math_PIL`, `Signal_PIL` (tag `PIL`) | generated code running on the selected PIL target board (RP2040 or ESP8266) vs the same baseline, zero tolerance (see below) |
 
 Inputs run at 0.01 s for 2.55 s (DataTypes: 256 samples per distinct scaling, edge values
 min/max/0/+-1 step/+-1.0 crossed, plus random values).

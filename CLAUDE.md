@@ -46,7 +46,10 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   (recreated by `script/build_lib_bits.m`; ports built by `lib/bits_mask_init.m`), CAN
   signals, CRC and alive counter blocks in `lib_can.slx` (`script/build_lib_can.m`, also
   creates the `AliveStatus` enum), integer math (sin/cos/tan, atan2, asin/acos, angle <-> phase, sqrt, 1/sqrt, log2/ln, exp2/exp) in `lib_math.slx`
-  (`script/build_lib_math.m`, test `build_math_test.m`). Bit fields (BitField*, CanSignal*)
+  (`script/build_lib_math.m`, test `build_math_test.m`), signal conditioning and control (PT1,
+  rate limiter, moving average, lookup, scaling, range / gradient checks, PI, integrator) in
+  `lib_signal.slx` (`script/build_lib_signal.m`, test `build_signal_test.m`; types and real-world
+  parameters -> stored-integer constants in `lib/signal_mask_init.m`, all math int32 on stored integers). Bit fields (BitField*, CanSignal*)
   share the engine `lib/field_mask_init.m`; masked blocks via `script/add_masked_block.m`. Masked subsystems, mask
   `Description` with the equation. Add each new block to its test (`build_lib_test.m` /
   `build_timers_test.m` + `timer_oracle.m`) with an independent MATLAB oracle, rerun it.
@@ -85,7 +88,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - Custom Embedded Coder PIL target, no support package (the installed MATLAB is R2025b base;
   offline support packages in ~/Downloads are Update 7 and `mpm` refuses them). Setup:
   `setup_rp2040_pil()` (Pico SDK in `~/pico/pico-sdk`, PlatformIO arm-none-eabi-gcc 12.3).
-- The four library builders add their `<Prefix>_PIL` case via `tests/add_pil_case.m` (attaches
+- The library builders add their `<Prefix>_PIL` case via `tests/add_pil_case.m` (attaches
   `ToolkitERT_PIL`, tag `PIL`); keep that line in new library test builders. Without the board,
   run the suite minus tag `PIL` (README "Running the tests"). Board: `rp2040pil.findBoard()`.
 - `PIL:pil:PILNoMatchingConfigs` (only TI/C2000 configs listed): the target registry was cached
@@ -129,8 +132,8 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 
 1. `run('tests/build_types_test.m')` - rebuilds `toolkit_types_test`, its harnesses,
    input MAT and oracle MAT from the dictionaries.
-2. `runtests('tests/toolkit_test.mldatx')` - all test cases must pass (16: six suites x MIL/SIL,
-   plus 4 PIL cases tagged `PIL` that need the `pil_target` board; without it select `~HasTag('PIL')`).
+2. `runtests('tests/toolkit_test.mldatx')` - all test cases must pass (19: seven suites x MIL/SIL,
+   plus 5 PIL cases tagged `PIL` that need the `pil_target` board; without it select `~HasTag('PIL')`).
 3. If `toolkit_test` config changes, recreate its harnesses (`sltest.harness.delete`
    / `create`): harnesses keep a copy of the config from creation time and fail with
    `MdlRefInconsistentOptimSettingsStr`.
