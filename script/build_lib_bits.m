@@ -110,9 +110,22 @@ for i = 1:size(bp,1)
     b = [L '/' bp{i,1}]; x = 210 + (i-1)*170;
     add_masked_block(b, [x 320 x+110 380], bp{i,2}, wlp, ...
         sprintf('n = str2double(WordLength); sh = 0:n-1; idx = 0:n-1;   %% shift: positive = right\n%s', typeset({'u'})), ...
-        sprintf('disp([''%s u'' WordLength]);\nport_label(''input'',1,''u'');\nport_label(''output'',1,''%s'');', ...
+        sprintf('disp([''%s\\nu'' WordLength]);\nport_label(''input'',1,''u'');\nport_label(''output'',1,''%s'');', ...
         lower(bp{i,1}), bp{i,3}), 'on');
     bitcount(b, bp{i,1}, bp{i,3});
+end
+
+% ---- layout, after the mask inits (BitPack / BitUnpack grow with their 32 ports): the two tall
+% blocks left (110 wide), the others in a grid of 130-wide columns (PopCount's icon and bit_count
+% label need it), one centre line per row (row 1 words, row 2 bits and fields, row 3 bit counting)
+lay = {'BitPack' 40 0;  'BitUnpack' 210 0; ...
+       'WordJoin' 380 75;  'WordSplit' 570 75;        'ByteSwap' 760 75;       'Rotate' 950 75; ...
+       'BitWrite' 380 200; 'BitFieldExtract' 570 200; 'BitFieldInsert' 760 200; 'StickyFlags' 950 200; ...
+       'PopCount' 380 325; 'Parity' 570 325;          'FindFirstSet' 760 325};
+for k = 1:size(lay,1)
+    b = [L '/' lay{k,1}]; p = get_param(b,'Position'); h = p(4) - p(2);
+    y0 = 40; w = 110; if lay{k,3} > 0, y0 = lay{k,3} - round(h/2); w = 130; end   % 0: tall, top-aligned
+    set_param(b, 'Position', [lay{k,2} y0 lay{k,2}+w y0+h]);
 end
 
 set_param(L,'Lock','on'); save_system(L, f); addFile(proj, f);
