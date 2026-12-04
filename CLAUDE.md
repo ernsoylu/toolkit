@@ -96,12 +96,12 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   `setenv('TOOLKIT_PIL_TARGET','ESP8266')` before `openProject`. The PIL cases are shared: their
   pre-load `pil_target('check', mdl)` fails on None, else sets toolchain / device / endianness /
   division rounding / denormals in `ToolkitERT_PIL` (device first: it resets the others) and the
-  code folder `work/codegen_pil_<target>`. New per-target settings go in that function.
+  code folder `work/codegen_pil_<target>/<mdl>` (per model: no shared `_sharedutils` to clash). New per-target settings go in that function.
 - PIL needs `PortableWordSizes = 'off'` (on, the target code gets host 64-bit `long`/pointers and
   the coder-assumption check fails); denormals: RP2040 `FlushToZero`, ESP8266 `GradualUnderflow`
   (libgcc soft float). SIL needs portable word sizes on, hence the separate configuration set and
   code folders. A failed PIL build leaves a stale `_sharedutils`: clear the contents of
-  `work/codegen_pil_<target>` / `work/cache_pil_<target>`.
+  `work/codegen_pil_<target>/<mdl>` / `work/cache_pil_<target>/<mdl>`.
 - ESP8266: ESP8266_RTOS_SDK v3.4 (`~/esp/ESP8266_RTOS_SDK`, IDF build system) with its GCC 8.4
   (`~/esp/xtensa-lx106-elf`); Python 3.12 venv `work/esp8266_py` (made with `uv`; system Python is
   3.14, setuptools < 81 for `pkg_resources`). The SDK build needs `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`
@@ -114,7 +114,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   bin < 64 KB). Opening the CH340 port from MATLAB does not reset the board; pyserial does.
   `libmwrtiostreamserial` accepts at most 230400 baud ("Invalid baud rate" above): keep
   `PIL_BAUD` (rtiostream_esp8266.c) = `esp8266pil.paths().Baud` = 230400. After changing the
-  target side, `setup_esp8266_pil('rebuild')` and clear `work/codegen_pil_esp8266` (PIL apps are
+  target side, `setup_esp8266_pil('rebuild')` and clear `work/codegen_pil_esp8266/*` (PIL apps are
   not relinked when only the SDK libraries change). A `TOOLKIT_PIL_TARGET` left set in the MATLAB
   session re-selects that target whenever the project startup runs.
 - Toolchain from a copy of the host GNU toolchain: change options with

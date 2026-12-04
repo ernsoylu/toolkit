@@ -74,7 +74,7 @@ pil/esp8266/                PIL target for an ESP8266 board (NodeMCU / ESP-12 wi
   components/pil_rtio/        rtiostream over UART0 + app_main running the PIL main (target side)
   CMakeLists.txt, main/, sdkconfig.defaults  SDK project (echo firmware: link bring-up + source of the link line)
 work/                       cache + generated code (git-ignored; work/pil_<target>: SDK builds,
-                            work/codegen_pil_<target>: PIL code, work/esp8266_py: SDK Python)
+                            work/codegen_pil_<target>/<model>: PIL code, work/esp8266_py: SDK Python)
 ```
 
 Models link to dictionaries by file name. Link a model to `toolkit.sldd` (or a
@@ -635,10 +635,11 @@ The PIL cases are the same for both boards: their pre-load callback `pil_target(
 points the model's configuration set `ToolkitERT_PIL` (a copy of `ToolkitERT` with
 `PortableWordSizes` off) at the selected target (toolchain, hardware device, little endian,
 division rounds to zero, denormal behavior; runs the target's setup if its toolchain is missing)
-and sends the code to `work/codegen_pil_<target>` / `work/cache_pil_<target>` (restored to
-`work/codegen` by the cleanup callback): `_sharedutils` refuses a second configuration. The
-model is left with unsaved changes to that configuration set; saving it is harmless, the next
-pre-load sets it again.
+and sends the code to `work/codegen_pil_<target>/<model>` / `work/cache_pil_<target>/<model>`
+(restored to `work/codegen` by the cleanup callback): `_sharedutils` refuses a second
+configuration, and one folder per model keeps a model left changed by an aborted run from
+clashing with the others. The model is left with unsaved changes to that configuration set;
+saving it is harmless, the next pre-load sets it again.
 
 ### PIL on an RP2040
 

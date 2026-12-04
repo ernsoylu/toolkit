@@ -6,7 +6,7 @@ function t = pil_target(sel, mdl)
 %   pil_target('check', mdl)    pre-load of a PIL test case: error if None; else point mdl's
 %                               configuration set ToolkitERT_PIL at the target (toolchain, device;
 %                               runs its setup if the toolchain is missing) and send code to
-%                               work/codegen_pil_<target> + work/cache_pil_<target>
+%                               work/codegen_pil_<target>/<mdl> + work/cache_pil_<target>/<mdl>
 % Project startup asks, unless the environment variable TOOLKIT_PIL_TARGET names the target
 % (no dialog: scripts, CI) or MATLAB has no desktop (keeps the last choice).
 names = {'None', 'RP2040', 'ESP8266'};
@@ -33,9 +33,11 @@ switch lower(sel)
         for k = 1:2:numel(prm)
             if ~strcmp(get_param(cs, prm{k}), prm{k+1}), set_param(cs, prm{k}, prm{k+1}); end
         end
+        % one folder per target and model: a model left changed in memory (e.g. by a PIL run cut
+        % off by a USB disconnect) cannot clash with another model's _sharedutils
         w = fullfile(char(currentProject().RootFolder), 'work');
-        Simulink.fileGenControl('set', 'CacheFolder', fullfile(w, ['cache_pil_' lower(cur)]), ...
-            'CodeGenFolder', fullfile(w, ['codegen_pil_' lower(cur)]), 'createDir', true);
+        Simulink.fileGenControl('set', 'CacheFolder', fullfile(w, ['cache_pil_' lower(cur)], mdl), ...
+            'CodeGenFolder', fullfile(w, ['codegen_pil_' lower(cur)], mdl), 'createDir', true);
         t = cur; return;
     case 'ask'
         k = listdlg('ListString', strcat(string(0:2)', '. ', names'), 'SelectionMode', 'single', ...

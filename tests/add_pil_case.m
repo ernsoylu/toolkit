@@ -6,7 +6,7 @@ function add_pil_case(ts, mdl, name, inFile, blFile)
 % tolerance, tag 'PIL'.
 % The pre-load callback pil_target('check', mdl) fails the case when the target is None, else sets
 % the target's toolchain, device and denormal behavior in ToolkitERT_PIL and sends the code to
-% work/codegen_pil_<target> + work/cache_pil_<target>: its configuration differs from SIL's,
+% work/codegen_pil_<target>/<mdl> + work/cache_pil_<target>/<mdl>: its configuration differs from SIL's,
 % which _sharedutils in work/codegen does not allow. The cleanup callback restores work/codegen.
 if ~isempty(getConfigSet(mdl, 'ToolkitERT_PIL')), detachConfigSet(mdl, 'ToolkitERT_PIL'); end
 cs = copy(getConfigSet(mdl, 'ToolkitERT')); cs.Name = 'ToolkitERT_PIL';
