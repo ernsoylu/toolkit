@@ -1,0 +1,478 @@
+%BUILD_LIB_SIGNAL Build lib/lib_signal.slx (signal conditioning and control) and its "Signal"
+% entry in lib.slx. Re-run after changing a block (deletes and recreates lib_signal).
+%   Lookup1D, LinearScale, PI, LimitedIntegrator     : MATLAB Function core (int32 / uint32)
+%   LowPassPT1, RateLimiter, MovingAverage,
+%   RangeCheck, GradientCheck                         : blocks only
+% Every block names its signal type(s) in the mask (T, Ty: dictionary alias such as
+% NumScal0p01_s16, int8/uint8/int16/uint16 or fixdt(...); 8 or 16 bit, bias 0). The contents take
+% the stored integer of the input in int32 (Data Type Conversion, Stored Integer), compute on stored
+% integers and convert back. Parameters are real-world values; lib/signal_mask_init.m turns them into
+% stored-integer constants (checked: representable, in range, no overflow) and sets the types of the
+% contents (skipped in the locked library, so the masks are self-modifiable).
+
+proj = currentProject; ld = fullfile(char(proj.RootFolder),'lib'); L = 'lib_signal';
+if bdIsLoaded(L), close_system(L,0); end
+f = fullfile(ld,[L '.slx']); if isfile(f), delete(f); end
+new_system(L,'Library'); set_param(L,'EnableLBRepository','on');
+T  = {'T','text','Data type of the input (e.g. NumScal0p01_s16)','IntScal_s16',[]};
+Ty = {'Ty','text','Data type of the output','IntScal_s16',[]};
+TR = {'TaskRate','edit','Task rate [s] (sample time of the block)','0.01',[]};
+X = [40 230 420 610 800];                                      % grid columns (130 wide)
+
+% ---- LowPassPT1: x(k) = x(k-1) + u - x(k-1)/N, y = x/N (N = Tau/TaskRate + 1, a = 1/N)
+b = mk(L, 'LowPassPT1', [X(1) 40], ['First-order low-pass (PT1), y(k) = y(k-1) + (u - y(k-1))/N with N = round(Tau/TaskRate) + 1. ' ...
+    'Kept without drift as x = N*y on stored integers: x(k) = x(k-1) + u - x(k-1)/N, y = x/N (int32 division, ' ...
+    'rounded toward zero), so a constant u gives y = u exactly. Tau = 0: y = u. IC = initial y.'], ...
+    [T; {'Tau','edit','Time constant Tau [s]','0.1',[]}; TR; {'IC','edit','Initial y','0',[]}], {'N','XIC'}, ...
+    'disp(sprintf(''PT1\n\\tau = %g s'', Tau), ''texmode'', ''on'');');
+put(b, 'simulink/Sources/In1', 'u', [20 93 50 107]); siconv(b, 'u_si', [90 85 150 115]);
+udelay(b, 'x_prev', [90 160 130 190], 'XIC');
+cst(b, 'n', [90 230 140 250], 'N');
+prod_div(b, 'q_prev', [200 150 240 240]);
+sum32(b, 'x_next', [300 70 330 210], '++-');
+prod_div(b, 'y_si', [400 110 440 200]); outconv(b, [490 140 550 170]);
+put(b, 'simulink/Sinks/Out1', 'y', [610 148 640 162]);
+nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','x_next/2','u_si'); nl(b,'x_prev/1','x_next/1','x_prev');
+nl(b,'x_prev/1','q_prev/1',''); nl(b,'n/1','q_prev/2','N'); nl(b,'q_prev/1','x_next/3','q_prev');
+nl(b,'x_next/1','y_si/1','x'); nl(b,'n/1','y_si/2',''); nl(b,'y_si/1','y_type/1','y_si'); nl(b,'y_type/1','y/1','y');
+nl(b,'x_next/1','x_prev/1','');
+note(b, 'u (type T)', get_param(b,'Description'), 'y (type T)');
+
+% ---- RateLimiter: y = y(k-1) + min(max(u - y(k-1), -Fall), Rise)
+b = mk(L, 'RateLimiter', [X(2) 40], ['Slew-rate limiter / ramp: y(k) = y(k-1) + min(max(u - y(k-1), -Fall*TaskRate), ' ...
+    'Rise*TaskRate). Rise, Fall in units of u per second (rounded to whole steps of T per task step, >= 1). ' ...
+    'A setpoint ramp is a RateLimiter with Rise = Fall. IC = initial y.'], ...
+    [T; {'Rise','edit','Rise rate [unit/s] (> 0)','100',[]}; {'Fall','edit','Fall rate [unit/s] (> 0)','100',[]}; TR; ...
+     {'IC','edit','Initial y','0',[]}], {'RISE','FALL','ICSI'}, ...
+    'plot([0.15 0.35 0.65 0.85],[0.25 0.25 0.75 0.75]); text(0.5,0.08,''rate limit'',''horizontalAlignment'',''center'');');
+put(b, 'simulink/Sources/In1', 'u', [20 73 50 87]); siconv(b, 'u_si', [90 65 150 95]);
+udelay(b, 'y_prev', [90 160 130 190], 'ICSI');
+sum32(b, 'delta', [200 60 230 120], '+-');
+cst(b, 'rise', [200 140 250 160], 'RISE'); mm(b, 'limit_rise', [290 70 320 130], 'min');
+cst(b, 'fall', [290 150 350 170], '-FALL'); mm(b, 'limit_fall', [380 80 410 140], 'max');
+sum32(b, 'y_next', [460 100 490 180], '++'); outconv(b, [540 125 600 155]);
+put(b, 'simulink/Sinks/Out1', 'y', [660 133 690 147]);
+nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','delta/1','u_si'); nl(b,'y_prev/1','delta/2','y_prev');
+nl(b,'delta/1','limit_rise/1','delta'); nl(b,'rise/1','limit_rise/2','RISE'); nl(b,'limit_rise/1','limit_fall/1','step_up');
+nl(b,'fall/1','limit_fall/2','minus_FALL'); nl(b,'limit_fall/1','y_next/2','step'); nl(b,'y_prev/1','y_next/1','');
+nl(b,'y_next/1','y_type/1','y_si'); nl(b,'y_type/1','y/1','y'); nl(b,'y_next/1','y_prev/1','');
+note(b, 'u (type T)', get_param(b,'Description'), 'y (type T)');
+
+% ---- MovingAverage: S(k) = S(k-1) + u - u(k-N), y = S/N
+b = mk(L, 'MovingAverage', [X(3) 40], ['Moving average of the last N samples: S(k) = S(k-1) + u(k) - u(k-N), ' ...
+    'y = S/N (int32, rounded toward zero; exact running sum, no drift). N = 2 .. 1024 (any N). ' ...
+    'IC = value of the samples before the first step.'], ...
+    [T; {'N','edit','Number of samples N (2 .. 1024)','8',[]}; {'IC','edit','Initial samples','0',[]}], {'N','ICSI','SIC'}, ...
+    'disp(sprintf(''mean\\nN = %d'', N));');
+put(b, 'simulink/Sources/In1', 'u', [20 73 50 87]); siconv(b, 'u_si', [90 65 150 95]);
+put(b, 'simulink/Discrete/Delay', 'u_old', [200 120 250 160], 'DelayLength','N', 'InitialCondition','ICSI', ...
+    'SampleTime','-1', 'AttributesFormatString', sprintf('N = %%<DelayLength>, IC = %%<InitialCondition>'));
+udelay(b, 'S_prev', [200 190 240 220], 'SIC');
+sum32(b, 'S_next', [300 60 330 220], '++-'); cst(b, 'n', [300 240 350 260], 'N');
+prod_div(b, 'mean', [400 120 440 210]); outconv(b, [490 150 550 180]);
+put(b, 'simulink/Sinks/Out1', 'y', [610 158 640 172]);
+nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','S_next/1','u_si'); nl(b,'u_si/1','u_old/1','');
+nl(b,'u_old/1','S_next/3','u_old'); nl(b,'S_prev/1','S_next/2','S_prev');
+nl(b,'S_next/1','mean/1','S'); nl(b,'n/1','mean/2','N'); nl(b,'mean/1','y_type/1','y_si'); nl(b,'y_type/1','y/1','y');
+nl(b,'S_next/1','S_prev/1','');
+note(b, 'u (type T)', get_param(b,'Description'), 'y (type T)');
+
+% ---- Lookup1D (MATLAB Function: linear interpolation on stored integers)
+b = mk(L, 'Lookup1D', [X(4) 40], ['1-D table with linear interpolation: y = TB(k) + (TB(k+1) - TB(k)) * (u - BP(k)) / ' ...
+    '(BP(k+1) - BP(k)) for BP(k) <= u < BP(k+1), rounded to the nearest step of Ty (the magnitude of the ' ...
+    'interpolated part rounded half up); y = TB(1) below BP(1), TB(end) above BP(end). BP in units of T ' ...
+    '(strictly increasing), TB in units of Ty; both exact in their types. uint32 arithmetic, no 64-bit, no libm.'], ...
+    [T; Ty; {'BP','edit','Breakpoints BP (units of T, increasing)','[0 100]',[]}; ...
+     {'TB','edit','Table TB (units of Ty)','[0 100]',[]}], {'BPS','TBS'}, ...
+    'plot([0.15 0.35 0.6 0.85],[0.25 0.6 0.7 0.3]); text(0.5,0.08,''lookup 1-D'',''horizontalAlignment'',''center'');');
+put(b, 'simulink/Sources/In1', 'u', [20 93 50 107]); siconv(b, 'u_si', [90 85 150 115]);
+core(b, 'lookup_core', [200 70 300 130], lookup_code(), {}, {'BPS','int32';'TBS','int32'});
+outconv(b, [350 85 410 115]); put(b, 'simulink/Sinks/Out1', 'y', [470 93 500 107]);
+nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','lookup_core/1','u_si'); nl(b,'lookup_core/1','y_type/1','');
+nl(b,'y_type/1','y/1','y');
+note(b, 'u (type T)', get_param(b,'Description'), 'y (type Ty)');
+
+% ---- LinearScale (MATLAB Function: y = (u - Offset) * Gain, correctly rounded)
+b = mk(L, 'LinearScale', [X(5) 40], ['Linear scaling, e.g. ADC counts -> physical value: y = (u - Offset) * Gain, ' ...
+    'rounded half away from zero to a step of Ty and saturated to the range of Ty. Offset in units of T, Gain in ' ...
+    'units of Ty per unit of T. The gain in stored integers (Gain * step(T) / step(Ty)) is used as n/d ' ...
+    '(n <= 8192, d <= 65535, relative error < 1e-4, else a mask error); uint32 arithmetic, no 64-bit.'], ...
+    [T; Ty; {'Gain','edit','Gain (units of Ty per unit of T, ~= 0)','1',[]}; ...
+     {'Offset','edit','Offset (units of T)','0',[]}], {'OFF','GN','GD','NEG','YLO','YHI'}, ...
+    'disp(sprintf(''(u - %g)\\n* %g'', Offset, Gain));');
+put(b, 'simulink/Sources/In1', 'u', [20 93 50 107]); siconv(b, 'u_si', [90 85 150 115]);
+core(b, 'scale_core', [200 60 300 140], scale_code(), {}, ...
+    {'OFF','int32';'GN','uint32';'GD','uint32';'NEG','boolean';'YLO','int32';'YHI','int32'});
+outconv(b, [350 85 410 115]); put(b, 'simulink/Sinks/Out1', 'y', [470 93 500 107]);
+nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','scale_core/1','u_si'); nl(b,'scale_core/1','y_type/1','');
+nl(b,'y_type/1','y/1','y');
+note(b, 'u (type T)', get_param(b,'Description'), 'y (type Ty)');
+
+% ---- RangeCheck: fault = u < Lo OR u > Hi, y = fault ? Subst : u
+b = mk(L, 'RangeCheck', [X(1) 170], ['Range (plausibility) check: fault = (u < Lo) OR (u > Hi); y = Subst while ' ...
+    'fault, else u. Lo, Hi, Subst exact in T. Feed fault into a FaultCounter (lib_logic) to confirm it.'], ...
+    [T; {'Lo','edit','Lower limit Lo','0',[]}; {'Hi','edit','Upper limit Hi','100',[]}; ...
+     {'Subst','edit','Substitute value while out of range','0',[]}], {}, ...
+    sprintf(['port_label(''input'',1,''u''); port_label(''output'',1,''y''); port_label(''output'',2,''fault'');\n' ...
+    'disp(sprintf(''%%g .. %%g'', Lo, Hi));']));
+put(b, 'simulink/Sources/In1', 'u', [20 113 50 127]);
+cmp(b, 'below', [120 40 180 70], '<', 'Lo'); cmp(b, 'above', [120 90 180 120], '>', 'Hi');
+addop(b, 'out_of_range', [240 45 270 115], 'OR');
+put(b, 'simulink/Sources/Constant', 'subst', [240 150 300 170], 'Value','Subst', 'OutDataTypeStr','IntScal_s16');
+put(b, 'simulink/Signal Routing/Switch', 'select', [360 60 410 220], 'Criteria','u2 ~= 0', 'AttributesFormatString', sw_fmt());
+put(b, 'simulink/Sinks/Out1', 'y', [480 133 510 147]);
+put(b, 'simulink/Sinks/Out1', 'fault', [480 253 510 267], 'Port','2');
+nl(b,'u/1','below/1','u'); nl(b,'u/1','above/1',''); nl(b,'u/1','select/3','');
+nl(b,'below/1','out_of_range/1','below'); nl(b,'above/1','out_of_range/2','above');
+nl(b,'subst/1','select/1','subst'); nl(b,'out_of_range/1','select/2','fault'); nl(b,'out_of_range/1','fault/1','');
+nl(b,'select/1','y/1','y');
+note(b, 'u (type T)', get_param(b,'Description'), 'y (type T), fault (boolean)');
+
+% ---- GradientCheck: fault = |u - u(k-1)| > MaxRate * TaskRate (not in the first step)
+b = mk(L, 'GradientCheck', [X(2) 170], ['Gradient (jump) check: fault = |u - u(k-1)| > MaxRate*TaskRate (rounded to ' ...
+    'steps of T), never in the first step. MaxRate in units of u per second, >= 0.'], ...
+    [T; {'MaxRate','edit','Maximum rate [unit/s]','1000',[]}; TR], {'MAXD'}, ...
+    'disp(sprintf(''|du/dt| > %g'', MaxRate));');
+put(b, 'simulink/Sources/In1', 'u', [20 73 50 87]); siconv(b, 'u_si', [90 65 150 95]);
+udelay(b, 'u_prev', [200 110 240 140], '0');
+sum32(b, 'delta', [290 55 320 135], '+-');
+put(b, 'simulink/Math Operations/Abs', 'abs_delta', [360 80 390 110], 'OutDataTypeStr','IntScal_s32', 'SaturateOnIntegerOverflow','off');
+cmp(b, 'too_steep', [430 80 490 110], '>', 'MAXD');
+put(b, 'simulink/Sources/Constant', 'one', [290 180 320 200], 'Value','true', 'OutDataTypeStr','boolean');
+udelay(b, 'started', [360 175 400 205], '0');
+addop(b, 'fault_and', [540 85 570 195], 'AND');
+put(b, 'simulink/Sinks/Out1', 'fault', [630 133 660 147]);
+nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','delta/1','u_si'); nl(b,'u_si/1','u_prev/1','');
+nl(b,'u_prev/1','delta/2','u_prev'); nl(b,'delta/1','abs_delta/1','delta'); nl(b,'abs_delta/1','too_steep/1','abs_delta');
+nl(b,'one/1','started/1','one'); nl(b,'too_steep/1','fault_and/1','too_steep'); nl(b,'started/1','fault_and/2','started');
+nl(b,'fault_and/1','fault/1','fault');
+note(b, 'u (type T)', get_param(b,'Description'), 'fault (boolean)');
+
+% ---- PI (MATLAB Function, integrator kept exact as A = sum of e * KIN, I = A / KID)
+b = mk(L, 'PI', [X(1) 300], ['PI controller with anti-windup by clamping: y = sat(P + I, YMin, YMax), ' ...
+    'P = Kp * e, I(k) = sat(I(k-1) + Ki * TaskRate * e, YMin, YMax); R: I = 0. Gains in units of Ty per unit of T ' ...
+    '(Ki per second). Exact integrator: A = sum of e * KIN on stored integers, I = A / KID rounded (no lost small ' ...
+    'increments). Kp, Ki*TaskRate as n/d (mask error if not within 1e-4). int32 / uint32, no 64-bit.'], ...
+    [T; Ty; {'Kp','edit','Proportional gain Kp','1',[]}; {'Ki','edit','Integral gain Ki [1/s]','1',[]}; TR; ...
+     {'YMin','edit','Output minimum YMin','-100',[]}; {'YMax','edit','Output maximum YMax','100',[]}], ...
+    {'KPN','KPD','KIN','KID','YMIN','YMAX','AMIN','AMAX'}, ...
+    sprintf(['port_label(''input'',1,''e''); port_label(''input'',2,''R''); port_label(''output'',1,''y'');\n' ...
+    'text(0.5,0.55,''\\fontsize{14}\\bfPI'',''horizontalAlignment'',''center'',''verticalAlignment'',''middle'',''texmode'',''on'');']));
+put(b, 'simulink/Sources/In1', 'e', [20 63 50 77]); siconv(b, 'e_si', [90 55 150 85]);
+put(b, 'simulink/Sources/In1', 'R', [20 123 50 137], 'OutDataTypeStr','boolean', 'Port','2');
+udelay(b, 'A_prev', [120 180 160 210], '0');
+core(b, 'pi_core', [220 50 340 210], pi_code(), {'y','int32';'A','int32'}, ...
+    {'KPN','int32';'KPD','uint32';'KIN','int32';'KID','uint32';'YMIN','int32';'YMAX','int32';'AMIN','int32';'AMAX','int32'});
+outconv(b, [400 75 460 105]); put(b, 'simulink/Sinks/Out1', 'y', [520 83 550 97]);
+nl(b,'e/1','e_si/1','e'); nl(b,'e_si/1','pi_core/1','e_si'); nl(b,'R/1','pi_core/2','R');
+nl(b,'A_prev/1','pi_core/3','A_prev'); nl(b,'pi_core/1','y_type/1',''); nl(b,'pi_core/2','A_prev/1','');
+nl(b,'y_type/1','y/1','y');
+note(b, 'e (type T), R (boolean)', get_param(b,'Description'), 'y (type Ty)');
+
+% ---- LimitedIntegrator (MATLAB Function, same exact integrator)
+b = mk(L, 'LimitedIntegrator', [X(2) 300], ['Integrator with limits and reset: y(k) = sat(y(k-1) + K * TaskRate * u, ' ...
+    'Lo, Hi); R: y = IC. K in units of Ty per unit of T per second. Exact: A = sum of u * KN on stored integers, ' ...
+    'y = A / KD rounded; K*TaskRate as n/d (mask error if not within 1e-4). int32 / uint32, no 64-bit.'], ...
+    [T; Ty; {'K','edit','Gain K [1/s] (> 0)','1',[]}; TR; {'Lo','edit','Lower limit Lo','-100',[]}; ...
+     {'Hi','edit','Upper limit Hi','100',[]}; {'IC','edit','Initial and reset value IC','0',[]}], ...
+    {'KN','KD','AMIN','AMAX','AIC'}, ...
+    sprintf(['port_label(''input'',1,''u''); port_label(''input'',2,''R''); port_label(''output'',1,''y'');\n' ...
+    'disp(sprintf(''\\\\int u dt\\n[%%g, %%g]'', Lo, Hi), ''texmode'', ''on'');']));
+put(b, 'simulink/Sources/In1', 'u', [20 63 50 77]); siconv(b, 'u_si', [90 55 150 85]);
+put(b, 'simulink/Sources/In1', 'R', [20 123 50 137], 'OutDataTypeStr','boolean', 'Port','2');
+udelay(b, 'A_prev', [120 180 160 210], 'AIC');
+core(b, 'int_core', [220 50 340 210], int_code(), {'y','int32';'A','int32'}, ...
+    {'KN','int32';'KD','uint32';'AMIN','int32';'AMAX','int32';'AIC','int32'});
+outconv(b, [400 75 460 105]); put(b, 'simulink/Sinks/Out1', 'y', [520 83 550 97]);
+nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','int_core/1','u_si'); nl(b,'R/1','int_core/2','R');
+nl(b,'A_prev/1','int_core/3','A_prev'); nl(b,'int_core/1','y_type/1',''); nl(b,'int_core/2','A_prev/1','');
+nl(b,'y_type/1','y/1','y');
+note(b, 'u (type T), R (boolean)', get_param(b,'Description'), 'y (type Ty)');
+
+set_param(L,'Lock','on'); save_system(L, f); addFile(proj, f);
+
+% ---- "Signal" entry in lib.slx (opens lib_signal)
+load_system('lib'); set_param('lib','Lock','off');
+e = 'lib/Signal'; if getSimulinkBlockHandle(e) > 0, delete_block(e); end
+add_block('built-in/Subsystem', e, 'Position',[960 60 1080 140], 'OpenFcn', L, ...
+    'Description',['Opens lib_signal: LowPassPT1, RateLimiter, MovingAverage, Lookup1D, LinearScale, RangeCheck, ' ...
+    'GradientCheck, PI, LimitedIntegrator (8/16-bit integer / fixed point, int32 stored-integer math).']);
+mk2 = Simulink.Mask.create(e); mk2.Display = 'disp(''Signal\nfilter, lookup\nchecks, PI'')';
+set_param('lib','Lock','on'); save_system('lib');
+fprintf('%s: 9 blocks\n', L);
+
+% ======================================================================
+function b = mk(L, name, xy, desc, prm, vars, disp_)
+% masked subsystem; the init calls signal_mask_init and copies the constants the contents use
+b = [L '/' name];
+args = strjoin(cellfun(@(n) sprintf('''%s'', %s', n, n), prm(:,1)', 'uni', 0), ', ');
+cp = strjoin(cellfun(@(n) sprintf('%s = c.%s;', n, n), vars, 'uni', 0), ' ');
+init = sprintf('%% shared: lib/signal_mask_init.m (checks, stored-integer constants, types of the contents)\nc = signal_mask_init(gcb, ''%s'', struct(%s));\n%s', ...
+    name, args, cp);
+add_masked_block(b, [xy xy + [130 70]], desc, prm, init, disp_, 'on');
+end
+
+function put(b, src, name, pos, varargin)
+add_block(src, [b '/' name], 'Position', pos, varargin{:});
+end
+
+function siconv(b, name, pos)
+% input -> its stored integer as int32
+put(b, 'simulink/Signal Attributes/Data Type Conversion', name, pos, 'OutDataTypeStr','IntScal_s32', ...
+    'ConvertRealWorld','Stored Integer (SI)', 'SaturateOnIntegerOverflow','off');
+end
+
+function outconv(b, pos)
+% int32 stored integer -> output type (set by the mask init); the value is in range by construction
+put(b, 'simulink/Signal Attributes/Data Type Conversion', 'y_type', pos, 'OutDataTypeStr','IntScal_s16', ...
+    'ConvertRealWorld','Stored Integer (SI)', 'SaturateOnIntegerOverflow','off');
+end
+
+function sum32(b, name, pos, signs)
+put(b, 'simulink/Math Operations/Sum', name, pos, 'Inputs',signs, 'IconShape','rectangular', ...
+    'OutDataTypeStr','IntScal_s32', 'AccumDataTypeStr','IntScal_s32', 'SaturateOnIntegerOverflow','off');
+end
+
+function prod_div(b, name, pos)
+% int32 division rounded toward zero (C '/')
+put(b, 'simulink/Math Operations/Product', name, pos, 'Inputs','*/', 'OutDataTypeStr','IntScal_s32', ...
+    'RndMeth','Zero', 'SaturateOnIntegerOverflow','off');
+end
+
+function cst(b, name, pos, v)
+put(b, 'simulink/Sources/Constant', name, pos, 'Value',v, 'OutDataTypeStr','IntScal_s32');
+end
+
+function mm(b, name, pos, fn)
+put(b, 'simulink/Math Operations/MinMax', name, pos, 'Function',fn, 'Inputs','2');
+end
+
+function cmp(b, name, pos, op, c)
+put(b, 'simulink/Logic and Bit Operations/Compare To Constant', name, pos, 'relop',op, 'const',c, 'OutDataTypeStr','boolean');
+end
+
+function addop(b, name, pos, op)
+put(b, 'simulink/Logic and Bit Operations/Logical Operator', name, pos, 'Operator',op);
+end
+
+function core(b, name, pos, code, outs, prms)
+% MATLAB Function block: script, typed outputs, non-tunable parameters (mask variables)
+put(b, 'simulink/User-Defined Functions/MATLAB Function', name, pos);
+ch = sfroot().find('-isa','Stateflow.EMChart','Path',[b '/' name]);
+ch.Script = code; ch.SaturateOnIntegerOverflow = false;
+if isempty(outs), outs = {'y','int32'}; end
+for k = 1:size(outs,1), dd = ch.find('-isa','Stateflow.Data','Name',outs{k,1}); dd.DataType = outs{k,2}; end
+for k = 1:size(prms,1)
+    dd = ch.find('-isa','Stateflow.Data','Name',prms{k,1});
+    dd.Scope = 'Parameter'; dd.Tunable = false; dd.DataType = prms{k,2};
+end
+end
+
+function udelay(b, name, pos, ic)
+put(b, 'simulink/Discrete/Unit Delay', name, pos, 'InitialCondition', ic, 'SampleTime', '-1', ...
+    'AttributesFormatString', sprintf('IC = %%<InitialCondition>\nTs = %%<SampleTime>'));
+end
+
+function s = sw_fmt()
+% Switch parameters MAB db_0140 wants displayed (as lib/field_mask_init.m)
+s = sprintf('%%<Criteria>, threshold %%<Threshold>\nsame DT: %%<InputSameDT>, lock: %%<LockScale>\n%%<RndMeth>, ZC: %%<ZeroCross>, Ts = %%<SampleTime>');
+end
+
+function nl(b, src, dst, name)
+% MAB na_0009/jc_0009: lines from an Inport or a subsystem/chart output show the propagated
+% name; lines from basic blocks get their own label
+h = add_line(b, src, dst, 'autorouting','on');
+if isempty(name), return; end                   % branch of an already named line
+if any(strcmp(get_param(get_param(h,'SrcBlockHandle'),'BlockType'), {'Inport','SubSystem'}))
+    set_param(get_param(h,'SrcPortHandle'),'ShowPropagatedSignals','on');
+else
+    set_param(h,'Name',name);
+end
+end
+
+function note(b, in, desc, out)
+% MAB jc_0603: description annotation, tags in the order Input:/Description:/Output:
+w = @(tag, s) strjoin(textwrap({[tag ' ' s]}, 90), newline);
+txt = strjoin({w('Input:',in), w('Description:',desc), w('Output:',out)}, newline);
+a = Simulink.Annotation([b '/description']); a.Text = txt; a.HorizontalAlignment = 'left';
+n = numel(strsplit(txt, newline)); a.Position = [20 -20-14*n 600 -20];
+end
+
+% ---- MATLAB Function code (MAB: header, results in variables, plain indices, integer loop counter)
+function s = rdiv_code()
+s = {
+'function q = round_div(a, d)'
+'% Overview        : a / d rounded half away from zero.'
+'% Processing      : m = |a| (uint32), q = floor((m + floor(d/2)) / d), sign of a.'
+'% Arguments       : a - dividend, int32, |a| <= 2^30'
+'%                   d - divisor, uint32, 1 .. 65535'
+'% Return value    : q - rounded quotient, int32'
+'% Change history  : 2026-12-04 first version (lib_signal)'
+'if a >= int32(0)'
+'    m = uint32(a);'
+'else'
+'    m = uint32(-a);'
+'end'
+'h = bitsra(d, uint32(1));'
+'r = idivide(m + h, d, ''floor'');'
+'q = int32(r);'
+'if a < int32(0)'
+'    q = -q;'
+'end'
+'end'};
+end
+
+function s = lookup_code()
+s = strjoin({
+'function y = lookup_core(x, BPS, TBS)'
+'%#codegen'
+'% Overview        : 1-D table lookup with linear interpolation on stored integers.'
+'% Processing      : clamp to TBS(1) / TBS(n) outside BPS; else find k with BPS(k) <= x <'
+'%                   BPS(k+1) (linear search) and y = TBS(k) +- floor((|dy| * dx_x + floor(dx/2)) / dx),'
+'%                   dy = TBS(k+1) - TBS(k), dx = BPS(k+1) - BPS(k), dx_x = x - BPS(k). |dy|, dx <= 65535:'
+'%                   the uint32 product and sum do not overflow.'
+'% Arguments       : x   - input, stored integer as int32'
+'%                   BPS - breakpoints, stored integers, increasing (parameter, int32)'
+'%                   TBS - table values, stored integers of the output (parameter, int32)'
+'% Return value    : y   - output, stored integer as int32'
+'% Change history  : 2026-12-04 first version (lib_signal)'
+'nb = uint32(numel(BPS));'
+'last = BPS(nb);'
+'if x <= BPS(1)'
+'    y = TBS(1);'
+'elseif x >= last'
+'    y = TBS(nb);'
+'else'
+'    k = uint32(1);'
+'    for i = uint32(2):(nb - uint32(1))'
+'        if x >= BPS(i)'
+'            k = i;'
+'        end'
+'    end'
+'    k1 = k + uint32(1);'
+'    x0 = BPS(k);'
+'    x1 = BPS(k1);'
+'    y0 = TBS(k);'
+'    y1 = TBS(k1);'
+'    dx = uint32(x1 - x0);'
+'    fx = uint32(x - x0);'
+'    h = bitsra(dx, uint32(1));'
+'    if y1 >= y0'
+'        dy = uint32(y1 - y0);'
+'        q = idivide(dy * fx + h, dx, ''floor'');'
+'        y = y0 + int32(q);'
+'    else'
+'        dy = uint32(y0 - y1);'
+'        q = idivide(dy * fx + h, dx, ''floor'');'
+'        y = y0 - int32(q);'
+'    end'
+'end'
+'end'}, newline);
+end
+
+function s = scale_code()
+s = strjoin({
+'function y = scale_core(x, OFF, GN, GD, NEG, YLO, YHI)'
+'%#codegen'
+'% Overview        : y = (x - OFF) * GN / GD, sign from NEG, rounded half away from zero, saturated.'
+'% Processing      : d = x - OFF (|d| <= 2^17), m = |d|, q = floor((m * GN + floor(GD/2)) / GD)'
+'%                   (m * GN <= 2^30), negative when d and the gain have opposite signs, then'
+'%                   limited to [YLO, YHI].'
+'% Arguments       : x   - input, stored integer as int32'
+'%                   OFF - offset, stored integer of the input (parameter, int32)'
+'%                   GN, GD - |gain| in stored integers = GN / GD (parameters, uint32)'
+'%                   NEG - gain is negative (parameter, boolean)'
+'%                   YLO, YHI - stored-integer range of the output (parameters, int32)'
+'% Return value    : y   - output, stored integer as int32'
+'% Change history  : 2026-12-04 first version (lib_signal)'
+'d = x - OFF;'
+'pos = d >= int32(0);'
+'if pos'
+'    m = uint32(d);'
+'else'
+'    m = uint32(-d);'
+'end'
+'h = bitsra(GD, uint32(1));'
+'r = idivide(m * GN + h, GD, ''floor'');'
+'q = int32(r);'
+'if pos == NEG'
+'    q = -q;'
+'end'
+'y = q;'
+'if q < YLO'
+'    y = YLO;'
+'elseif q > YHI'
+'    y = YHI;'
+'end'
+'end'}, newline);
+end
+
+function s = pi_code()
+s = strjoin([{
+'function [y, A] = pi_core(e, R, A_prev, KPN, KPD, KIN, KID, YMIN, YMAX, AMIN, AMAX)'
+'%#codegen'
+'% Overview        : PI controller, integrator clamped to the output range (anti-windup).'
+'% Processing      : P = round(e * KPN / KPD); A = A_prev + e * KIN limited to [AMIN, AMAX]'
+'%                   (= [YMIN, YMAX] * KID), A = 0 while R; I = round(A / KID);'
+'%                   y = P + I limited to [YMIN, YMAX]. |e| <= 2^16, KPN <= 2^13, KIN <= 2^12,'
+'%                   |A| <= 2^30: no int32 overflow.'
+'% Arguments       : e   - control error, stored integer as int32'
+'%                   R   - reset of the integrator, boolean'
+'%                   A_prev - integrator state of the previous step, int32'
+'%                   KPN, KPD, KIN, KID - Kp and Ki*TaskRate in stored integers (parameters)'
+'%                   YMIN, YMAX, AMIN, AMAX - output and integrator limits (parameters, int32)'
+'% Return value    : y   - controller output, stored integer as int32'
+'%                   A   - integrator state, int32'
+'% Change history  : 2026-12-04 first version (lib_signal)'
+'p = round_div(e * KPN, KPD);'
+'if R'
+'    A = int32(0);'
+'else'
+'    A = A_prev + e * KIN;'
+'    if A < AMIN'
+'        A = AMIN;'
+'    elseif A > AMAX'
+'        A = AMAX;'
+'    end'
+'end'
+'i = round_div(A, KID);'
+'s = p + i;'
+'y = s;'
+'if s < YMIN'
+'    y = YMIN;'
+'elseif s > YMAX'
+'    y = YMAX;'
+'end'
+'end'
+''}; rdiv_code()], newline);
+end
+
+function s = int_code()
+s = strjoin([{
+'function [y, A] = int_core(x, R, A_prev, KN, KD, AMIN, AMAX, AIC)'
+'%#codegen'
+'% Overview        : integrator with limits and reset, exact on stored integers.'
+'% Processing      : A = AIC while R, else A = A_prev + x * KN limited to [AMIN, AMAX];'
+'%                   y = round(A / KD). |x| <= 2^16, KN <= 2^12, |A| <= 2^30: no overflow.'
+'% Arguments       : x   - input, stored integer as int32'
+'%                   R   - reset to IC, boolean'
+'%                   A_prev - state of the previous step, int32'
+'%                   KN, KD - K*TaskRate in stored integers = KN / KD (parameters)'
+'%                   AMIN, AMAX, AIC - limits and reset value times KD (parameters, int32)'
+'% Return value    : y   - output, stored integer as int32'
+'%                   A   - state, int32'
+'% Change history  : 2026-12-04 first version (lib_signal)'
+'if R'
+'    A = AIC;'
+'else'
+'    A = A_prev + x * KN;'
+'    if A < AMIN'
+'        A = AMIN;'
+'    elseif A > AMAX'
+'        A = AMAX;'
+'    end'
+'end'
+'y = round_div(A, KD);'
+'end'
+''}; rdiv_code()], newline);
+end

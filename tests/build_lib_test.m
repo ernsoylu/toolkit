@@ -1,6 +1,8 @@
 %BUILD_LIB_TEST Build lib_test.slx: every lib_logic.slx block (edge detectors with IC = 0/1,
 % SR latch in all dominance/IC variants, Q_not shown and hidden; Hysteresis, FaultCounter and
-% Toggle in two parameter sets each), the MAT input, MIL/SIL
+% Toggle in two parameter sets each; Counter (CU = u, CD = fault, R = Rst) with two presets, SampleHold
+% (u = x, trig = Rst) with IC 0/7, ValueChange on x and on the held value, Vote2oo3 on u/S/R, Median3 on
+% x / held / 20), the MAT input, MIL/SIL
 % harnesses, the oracle baseline and the "Library" test suite in toolkit_test.mldatx.
 % Re-run after changing a block (deletes and recreates everything).
 % Oracles are written from the block definitions in MATLAB, not taken from simulation.
@@ -111,6 +113,47 @@ for ic = [0 1]
     for i = 1:N, q = xor(q, u(i) && ~tp) && ~Rst(i); tp = u(i); Q(i) = q; end
     add_out(mdl, [nm '/1'], ['y_' nm], y0+30); Z(['y_' nm]) = Q; y0 = y0 + 100;
 end
+for pv = [2 6]
+    nm = sprintf('Counter_pv%d', pv);
+    add_block('lib_logic/Counter', [mdl '/' nm], 'PV',num2str(pv), 'Position',[200 y0 300 y0+100]);
+    add_line(mdl,'u/1',[nm '/1'],'autorouting','on'); add_line(mdl,'fault/1',[nm '/2'],'autorouting','on');
+    add_line(mdl,'Rst/1',[nm '/3'],'autorouting','on');
+    Q = false(N,1); CV = zeros(N,1,'uint16'); cv = 0; cup = false; cdp = false;
+    for i = 1:N
+        ru = u(i) && ~cup; rd = fault(i) && ~cdp; cup = u(i); cdp = fault(i);
+        if Rst(i), cv = 0; elseif ru && ~rd, cv = min(cv + 1, 65535); elseif rd && ~ru, cv = max(cv - 1, 0); end
+        CV(i) = cv; Q(i) = cv >= pv;
+    end
+    add_out(mdl, [nm '/1'], ['y_' nm '_Q'], y0+20); Z(['y_' nm '_Q']) = Q;
+    add_out(mdl, [nm '/2'], ['y_' nm '_CV'], y0+60); Z(['y_' nm '_CV']) = CV;
+    y0 = y0 + 130;
+end
+held = zeros(N,1,'int16');                                 % SampleHold_ic0 output (input of the next blocks)
+for ic = [0 7]
+    nm = sprintf('SampleHold_ic%d', ic);
+    add_block('lib_logic/SampleHold', [mdl '/' nm], 'IC',num2str(ic), 'Position',[200 y0 300 y0+60]);
+    add_line(mdl,'x/1',[nm '/1'],'autorouting','on'); add_line(mdl,'Rst/1',[nm '/2'],'autorouting','on');
+    Y = zeros(N,1,'int16'); q = int16(ic);
+    for i = 1:N, if Rst(i), q = x(i); end, Y(i) = q; end
+    if ic == 0, held = Y; end
+    add_out(mdl, [nm '/1'], ['y_' nm], y0+20); Z(['y_' nm]) = Y; y0 = y0 + 90;
+end
+vc = {'ValueChange_x', 'x/1', x, 0; 'ValueChange_held', 'SampleHold_ic0/1', held, 5};   % IC 5: change at t = 0
+for k = 1:size(vc,1)
+    [nm, src, v, ic] = vc{k,:};
+    add_block('lib_logic/ValueChange', [mdl '/' nm], 'IC',num2str(ic), 'Position',[200 y0 300 y0+40]);
+    add_line(mdl, src, [nm '/1'], 'autorouting','on');
+    add_out(mdl, [nm '/1'], ['y_' nm], y0+13); Z(['y_' nm]) = v ~= [int16(ic); v(1:end-1)]; y0 = y0 + 70;
+end
+add_block('lib_logic/Vote2oo3', [mdl '/Vote2oo3'], 'Position',[200 y0 280 y0+86]);
+for k = 1:3, add_line(mdl, [char(inNames(k)) '/1'], sprintf('Vote2oo3/%d', k), 'autorouting','on'); end
+add_out(mdl, 'Vote2oo3/1', 'y_Vote2oo3', y0+36); Z('y_Vote2oo3') = (u & S) | (S & R) | (u & R); y0 = y0 + 110;
+add_block('simulink/Sources/Constant', [mdl '/c20'], 'Value','20', 'OutDataTypeStr','IntScal_s16', ...
+    'Position',[100 y0+60 140 y0+80]);
+add_block('lib_logic/Median3', [mdl '/Median3'], 'Position',[200 y0 280 y0+86]);
+add_line(mdl,'x/1','Median3/1','autorouting','on'); add_line(mdl,'SampleHold_ic0/1','Median3/2','autorouting','on');
+add_line(mdl,'c20/1','Median3/3','autorouting','on');
+add_out(mdl, 'Median3/1', 'y_Median3', y0+36); Z('y_Median3') = int16(median(double([x, held, 20*ones(N,1)]), 2));
 save_system(mdl, f); addFile(proj, f);
 
 ds = Simulink.SimulationData.Dataset;

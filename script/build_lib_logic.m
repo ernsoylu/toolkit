@@ -1,5 +1,5 @@
-%BUILD_LIB_LOGIC Rebuild the contents of the lib_logic blocks (masks kept; Hysteresis,
-% FaultCounter and Toggle are recreated with their masks).
+%BUILD_LIB_LOGIC Rebuild the contents of the lib_logic blocks (masks kept; Hysteresis, FaultCounter,
+% Toggle, Counter, SampleHold, ValueChange, Vote2oo3 and Median3 are recreated with their masks).
 % Layout follows MAB: ports left/right, orthogonal named lines, descriptive block names,
 % Unit Delay ICs shown, a Description on every block. Re-run after changing a block.
 proj = currentProject; L = 'lib_logic';
@@ -62,7 +62,9 @@ m = Simulink.Mask.get(b);                   % re-added Q_not line: routed and na
 m.Initialization = strrep(m.Initialization, "add_line(blk,'not_Q/1','Q_not/1');", ...
     "set_param(add_line(blk,'not_Q/1','Q_not/1','autorouting','on'),'Name','Q_not');");
 % ---- Hysteresis, FaultCounter, Toggle: masks are created here too (blocks recreated)
-pos = {'Hysteresis' [50 180 150 240]; 'FaultCounter' [200 180 320 240]; 'Toggle' [370 172 470 248]};
+pos = {'Hysteresis' [50 180 150 240]; 'FaultCounter' [200 180 320 240]; 'Toggle' [370 172 470 248]; ...
+       'Counter' [50 300 150 400]; 'SampleHold' [200 315 300 375]; 'ValueChange' [350 325 450 365]; ...
+       'Vote2oo3' [500 307 580 393]; 'Median3' [630 307 710 393]};
 for k = 1:size(pos,1)
     b = [L '/' pos{k,1}]; if getSimulinkBlockHandle(b) > 0, delete_block(b); end
 end
@@ -164,6 +166,137 @@ nl(b,'R/1','not_R/1','R'); nl(b,'flip/1','apply_R/1','flipped'); nl(b,'not_R/1',
 nl(b,'apply_R/1','Q/1','Q'); nl(b,'apply_R/1','Q_prev/1','');
 note(b, d, 'T, R (boolean)', 'Q (boolean)');
 
+% Counter (IEC CTUD): CV counts rising edges of CU up, of CD down (both in one step: no change),
+% saturating 0 .. 65535 (sums in u32); R sets CV = 0 (wins); Q = CV >= PV
+b = [L '/Counter'];
+d = ['Up/down event counter (IEC 61131 CTUD): CV + 1 on a rising edge of CU, CV - 1 on a rising edge of CD, ' ...
+    'no change when both rise in the same step; CV saturates at 0 and 65535. R: CV = 0 (wins over CU/CD). ' ...
+    'Q = CV >= PV. CU(k-1) = CD(k-1) = 0 before the first step; starts at CV = 0. CV IntScal_u16.'];
+add_masked_block(b, pos{4,2}, d, {'PV','edit','Preset value PV (Q = CV >= PV, 1 .. 65535)','10',[]}, ...
+    sprintf(['if ~(isscalar(PV) && PV == round(PV) && PV >= 1 && PV <= 65535)\n' ...
+    '    error(''lib_logic:Counter'', ''%%s: PV must be an integer 1 .. 65535.'', gcb); end']), ...
+    sprintf(['port_label(''input'',1,''CU''); port_label(''input'',2,''CD''); port_label(''input'',3,''R'');\n' ...
+    'port_label(''output'',1,''Q''); port_label(''output'',2,''CV'');\n' ...
+    'text(0.5,0.6,''\\fontsize{12}\\bfCTUD'',''horizontalAlignment'',''center'',''verticalAlignment'',''middle'',''texmode'',''on'');\n' ...
+    'text(0.5,0.1,sprintf(''PV = %%d'', PV),''horizontalAlignment'',''center'',''verticalAlignment'',''middle'');']), 'off');
+clear_contents(b);
+for k = 1:3, n = {'CU','CD','R'}; add_block('simulink/Sources/In1',[b '/' n{k}],'Position',[30 40+100*(k-1) 60 54+100*(k-1)], ...
+        'OutDataTypeStr','boolean','Port',num2str(k)); end
+for n = {'CU','CD'}
+    y = 47 + 100*strcmp(n{1},'CD');
+    add_block('simulink/Discrete/Unit Delay',[b '/' n{1} '_prev'],'Position',[90 y+15 130 y+45], ...
+        'InitialCondition','0','SampleTime','-1','AttributesFormatString',ud{6});
+    addop([b '/not_' n{1} '_prev'], [160 y+15 190 y+45], 'NOT');
+    addop([b '/rise_' n{1}], [230 y-10 260 y+40], 'AND');
+    nl(b,[n{1} '/1'],['rise_' n{1} '/1'],n{1}); nl(b,[n{1} '/1'],[n{1} '_prev/1'],'');
+    nl(b,[n{1} '_prev/1'],['not_' n{1} '_prev/1'],[n{1} '_prev']); nl(b,['not_' n{1} '_prev/1'],['rise_' n{1} '/2'],['not_' n{1} '_prev']);
+end
+addop([b '/one_edge'], [300 80 330 130], 'XOR');
+addop([b '/up'], [370 30 400 80], 'AND'); addop([b '/down'], [370 140 400 190], 'AND');
+dtc = @(n, pos) add_block('simulink/Signal Attributes/Data Type Conversion',[b '/' n],'Position',pos,'OutDataTypeStr','IntScal_u32');
+dtc('up_u32', [430 40 480 70]); dtc('down_u32', [430 150 480 180]);
+add_block('simulink/Discrete/Unit Delay',[b '/CV_prev'],'Position',[430 -40 470 -10], ...
+    'InitialCondition','0','SampleTime','-1','AttributesFormatString',ud{6});
+add_block('simulink/Math Operations/Sum',[b '/add_up'],'Position',[530 -20 560 60],'Inputs','++', ...
+    'AccumDataTypeStr','IntScal_u32','OutDataTypeStr','IntScal_u32');
+cst(b, 'cv_max', [530 80 590 100], '65535', 'IntScal_u32'); mm(b, 'limit_max', [620 0 650 90]);
+mm(b, 'limit_down', [680 110 710 170]);
+add_block('simulink/Math Operations/Sum',[b '/sub_down'],'Position',[750 40 780 150],'Inputs','+-', ...
+    'AccumDataTypeStr','IntScal_u32','OutDataTypeStr','IntScal_u32');
+cst(b, 'zero', [750 180 790 200], '0', 'IntScal_u32');
+add_block('simulink/Signal Routing/Switch',[b '/reset'],'Position',[840 90 890 250],'Criteria','u2 ~= 0', ...
+    'AttributesFormatString',sw_fmt());
+add_block('simulink/Signal Attributes/Data Type Conversion',[b '/CV_type'],'Position',[930 155 990 185], ...
+    'OutDataTypeStr','IntScal_u16');
+cmp(b, 'at_preset', [1040 210 1100 240], '>=', 'PV');
+add_block('simulink/Sinks/Out1',[b '/Q'],'Position',[1160 218 1190 232]);
+add_block('simulink/Sinks/Out1',[b '/CV'],'Position',[1160 163 1190 177],'Port','2');
+nl(b,'rise_CU/1','one_edge/1','rise_CU'); nl(b,'rise_CD/1','one_edge/2','rise_CD');
+nl(b,'rise_CU/1','up/1',''); nl(b,'one_edge/1','up/2','one_edge'); nl(b,'rise_CD/1','down/1',''); nl(b,'one_edge/1','down/2','');
+nl(b,'up/1','up_u32/1','up'); nl(b,'down/1','down_u32/1','down');
+nl(b,'CV_prev/1','add_up/1','CV_prev'); nl(b,'up_u32/1','add_up/2','up_u32');
+nl(b,'add_up/1','limit_max/1','cv_up'); nl(b,'cv_max/1','limit_max/2','cv_max');
+nl(b,'limit_max/1','limit_down/1','cv_sat'); nl(b,'down_u32/1','limit_down/2','down_u32');
+nl(b,'limit_max/1','sub_down/1',''); nl(b,'limit_down/1','sub_down/2','down_step');
+nl(b,'zero/1','reset/1','zero'); nl(b,'R/1','reset/2','R'); nl(b,'sub_down/1','reset/3','cv_next');
+nl(b,'reset/1','CV_type/1','cv_wide'); nl(b,'CV_type/1','CV/1','CV'); nl(b,'CV_type/1','CV_prev/1','');
+nl(b,'CV_type/1','at_preset/1',''); nl(b,'at_preset/1','Q/1','Q');
+note(b, d, 'CU, CD, R (boolean)', 'Q (boolean), CV (IntScal_u16)');
+
+% SampleHold: y = trig ? u : y(k-1)
+b = [L '/SampleHold'];
+d = 'Sample and hold: y = u while trig is true, else y keeps its last value (y = trig ? u : y(k-1)). u any type; IC = initial y.';
+add_masked_block(b, pos{5,2}, d, {'IC','edit','Initial y (before the first sample)','0',[]}, ...
+    'if ~isscalar(IC), error(''lib_logic:SampleHold'', ''%s: IC must be a scalar.'', gcb); end', ...
+    sprintf(['port_label(''input'',1,''u''); port_label(''input'',2,''trig''); port_label(''output'',1,''y'');\n' ...
+    'text(0.5,0.5,''\\fontsize{12}\\bfS/H'',''horizontalAlignment'',''center'',''verticalAlignment'',''middle'',''texmode'',''on'');']), 'off');
+clear_contents(b);
+add_block('simulink/Sources/In1',[b '/u'],'Position',[30 53 60 67]);
+add_block('simulink/Sources/In1',[b '/trig'],'Position',[30 113 60 127],'OutDataTypeStr','boolean','Port','2');
+add_block('simulink/Discrete/Unit Delay',[b '/y_prev'],'Position',[110 165 150 195],ud{:});
+add_block('simulink/Signal Routing/Switch',[b '/select'],'Position',[220 40 270 200],'Criteria','u2 ~= 0', ...
+    'AttributesFormatString',sw_fmt());
+add_block('simulink/Sinks/Out1',[b '/y'],'Position',[350 113 380 127]);
+nl(b,'u/1','select/1','u'); nl(b,'trig/1','select/2','trig'); nl(b,'y_prev/1','select/3','y_prev');
+% the loop select -> y_prev has no type of its own: Data Type Duplicate gives it u's type
+% (a typed conversion would fix one type; CLAUDE.md "feedback loop of inherited types")
+add_block('simulink/Signal Attributes/Data Type Duplicate',[b '/same_type'],'Position',[220 230 250 270],'NumInputPorts','2');
+nl(b,'select/1','y/1','y'); nl(b,'select/1','y_prev/1',''); nl(b,'u/1','same_type/1',''); nl(b,'y_prev/1','same_type/2','');
+note(b, d, 'u (any type), trig (boolean)', 'y (type of u)');
+
+% ValueChange: y = u ~= u(k-1)
+b = [L '/ValueChange'];
+d = 'Change detection for any type: y = u ~= u(k-1), true for one step when u changes. IC = u before the first step.';
+add_masked_block(b, pos{6,2}, d, {'IC','edit','Initial previous input','0',[]}, ...
+    'if ~isscalar(IC), error(''lib_logic:ValueChange'', ''%s: IC must be a scalar.'', gcb); end', ...
+    'text(0.5,0.5,''u \neq u(k-1)'',''horizontalAlignment'',''center'',''verticalAlignment'',''middle'',''texmode'',''on'');', 'off');
+clear_contents(b);
+add_block('simulink/Sources/In1',[b '/u'],'Position',[30 53 60 67]);
+add_block('simulink/Discrete/Unit Delay',[b '/u_prev'],'Position',[110 85 150 115],ud{:});
+add_block('simulink/Logic and Bit Operations/Relational Operator',[b '/changed'],'Position',[220 45 260 105], ...
+    'Operator','~=','OutDataTypeStr','boolean');
+add_block('simulink/Sinks/Out1',[b '/y'],'Position',[330 68 360 82]);
+nl(b,'u/1','changed/1','u'); nl(b,'u/1','u_prev/1',''); nl(b,'u_prev/1','changed/2','u_prev'); nl(b,'changed/1','y/1','y');
+note(b, d, 'u (any type)', 'y (boolean)');
+
+% Vote2oo3: y = (a AND b) OR (b AND c) OR (a AND c)
+b = [L '/Vote2oo3'];
+d = 'Two-out-of-three majority vote: y = (a AND b) OR (b AND c) OR (a AND c).';
+add_masked_block(b, pos{7,2}, d, cell(0,5), '', ...
+    sprintf(['port_label(''input'',1,''a''); port_label(''input'',2,''b''); port_label(''input'',3,''c'');\n' ...
+    'text(0.5,0.5,''\\fontsize{12}\\bf2oo3'',''horizontalAlignment'',''center'',''verticalAlignment'',''middle'',''texmode'',''on'');']), 'off');
+clear_contents(b);
+for k = 1:3, n = 'abc'; add_block('simulink/Sources/In1',[b '/' n(k)],'Position',[30 53+70*(k-1) 60 67+70*(k-1)], ...
+        'OutDataTypeStr','boolean','Port',num2str(k)); end
+addop([b '/a_and_b'], [140 40 170 100], 'AND'); addop([b '/b_and_c'], [140 110 170 170], 'AND');
+addop([b '/a_and_c'], [140 180 170 240], 'AND');
+add_block('simulink/Logic and Bit Operations/Logical Operator',[b '/majority'],'Position',[250 80 280 200], ...
+    'Operator','OR','Inputs','3');
+add_block('simulink/Sinks/Out1',[b '/y'],'Position',[340 133 370 147]);
+nl(b,'a/1','a_and_b/1','a'); nl(b,'b/1','a_and_b/2','b'); nl(b,'b/1','b_and_c/1',''); nl(b,'c/1','b_and_c/2','c');
+nl(b,'a/1','a_and_c/1',''); nl(b,'c/1','a_and_c/2','');
+nl(b,'a_and_b/1','majority/1','a_and_b'); nl(b,'b_and_c/1','majority/2','b_and_c'); nl(b,'a_and_c/1','majority/3','a_and_c');
+nl(b,'majority/1','y/1','y');
+note(b, d, 'a, b, c (boolean)', 'y (boolean)');
+
+% Median3: y = max(min(a, b), min(max(a, b), c))
+b = [L '/Median3'];
+d = ['Median of three (mid-value select for redundant sensors): y = max(min(a, b), min(max(a, b), c)). ' ...
+    'a, b, c of one type; no arithmetic, so no overflow.'];
+add_masked_block(b, pos{8,2}, d, cell(0,5), '', ...
+    sprintf(['port_label(''input'',1,''a''); port_label(''input'',2,''b''); port_label(''input'',3,''c'');\n' ...
+    'text(0.5,0.5,''\\fontsize{10}\\bfmedian'',''horizontalAlignment'',''center'',''verticalAlignment'',''middle'',''texmode'',''on'');']), 'off');
+clear_contents(b);
+for k = 1:3, n = 'abc'; add_block('simulink/Sources/In1',[b '/' n(k)],'Position',[30 53+70*(k-1) 60 67+70*(k-1)], ...
+        'Port',num2str(k)); end
+mm(b, 'min_ab', [130 40 160 100]); mm(b, 'max_ab', [130 110 160 170], 'max');
+mm(b, 'min_maxab_c', [230 120 260 210]); mm(b, 'mid', [330 60 360 180], 'max');
+add_block('simulink/Sinks/Out1',[b '/y'],'Position',[420 113 450 127]);
+nl(b,'a/1','min_ab/1','a'); nl(b,'b/1','min_ab/2','b'); nl(b,'a/1','max_ab/1',''); nl(b,'b/1','max_ab/2','');
+nl(b,'max_ab/1','min_maxab_c/1','max_ab'); nl(b,'c/1','min_maxab_c/2','c');
+nl(b,'min_ab/1','mid/1','min_ab'); nl(b,'min_maxab_c/1','mid/2','min_maxab_c'); nl(b,'mid/1','y/1','y');
+note(b, d, 'a, b, c (one type)', 'y (same type)');
+
 set_param(L,'Lock','on'); save_system(L);
 fprintf('%s: contents of %d blocks rebuilt\n', L, size(E,1)+1+size(pos,1));
 
@@ -180,8 +313,9 @@ function cst(b, name, pos, v, t)
 add_block('simulink/Sources/Constant',[b '/' name],'Position',pos,'Value',v,'OutDataTypeStr',t);
 end
 
-function mm(b, name, pos)
-add_block('simulink/Math Operations/MinMax',[b '/' name],'Position',pos,'Function','min','Inputs','2');
+function mm(b, name, pos, fn)
+if nargin < 4, fn = 'min'; end
+add_block('simulink/Math Operations/MinMax',[b '/' name],'Position',pos,'Function',fn,'Inputs','2');
 end
 
 function s = sw_fmt()
