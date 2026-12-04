@@ -11,7 +11,7 @@
 #include "rtiostream.h"
 
 #ifndef PIL_BAUD
-#define PIL_BAUD 115200
+#define PIL_BAUD 230400                       /* = esp8266pil.paths().Baud: the highest libmwrtiostreamserial accepts */
 #endif
 #define PIL_UART UART_NUM_0
 #define PIL_RX_BUF 4096

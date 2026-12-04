@@ -11,7 +11,7 @@ function setup_esp8266_pil(varargin)
 p = esp8266pil.paths();
 assert(isfile(fullfile(p.Sdk, 'tools', 'idf.py')), 'ESP8266_RTOS_SDK not found at %s (set ESP8266_RTOS_SDK_PATH)', p.Sdk);
 assert(isfile(fullfile(p.GccBin, 'xtensa-lx106-elf-gcc')), 'xtensa-lx106-elf-gcc not found in %s (set ESP8266_GCC_BIN)', p.GccBin);
-sh = @(cmd) system(['env -u LD_LIBRARY_PATH ' cmd]);                % MATLAB's libraries break Python / cmake
+sh = @(cmd) system(['unset LD_LIBRARY_PATH; PATH="$HOME/.local/bin:$PATH"; ' cmd]);   % MATLAB's libraries break Python / cmake; uv
 
 if ~isfile(p.Python)                                                 % Python 3.12 venv with the SDK requirements
     venv = fileparts(fileparts(p.Python));

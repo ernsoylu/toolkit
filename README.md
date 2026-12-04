@@ -676,6 +676,47 @@ launcher passes the port it comes back on to the host connection. `RP2040_PIL_PO
 - **Other firmware** without a 1200-baud reset or a MicroPython REPL: hold BOOTSEL while
   plugging the board in once.
 
+### PIL on an ESP8266
+
+The same four PIL cases run on an ESP8266 (Xtensa lx106 at 160 MHz, no FPU, no hardware divide;
+NodeMCU / ESP-12 board with a CH340, CP210x or FTDI USB-serial bridge), with ESP8266_RTOS_SDK
+v3.4 (the ESP-IDF style SDK of the ESP8266). `pil/esp8266` is the custom PIL target.
+
+Prerequisites (once per machine): ESP8266_RTOS_SDK v3.4
+(`git clone -b v3.4 https://github.com/espressif/ESP8266_RTOS_SDK ~/esp/ESP8266_RTOS_SDK`, then
+`git submodule update --init`; other location: `ESP8266_RTOS_SDK_PATH`), its toolchain
+`xtensa-lx106-elf` GCC 8.4.0 esp-2020r3 in `~/esp/xtensa-lx106-elf` (other: `ESP8266_GCC_BIN`),
+`cmake`, `make`, `uv` (the setup creates `work/esp8266_py`, Python 3.12 with the SDK
+requirements), and the user in `dialout`. Port: the first `/dev/ttyUSB*` of such a bridge
+(other: `ESP8266_PIL_PORT`).
+
+```matlab
+pil_target('ESP8266')
+setup_esp8266_pil()                       % once per machine (pre-load calls it when needed)
+esp8266pil.findBoard()                    % "ESP8266 on /dev/ttyUSB0 (1a86:7523 USB Serial)"
+results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')
+```
+
+About 12 minutes for the four PIL cases (each: build, flash, run): `Lib_PIL` 34 s, `Timers_PIL`
+52 s, `Bits_PIL` 42 s, `Math_PIL` 595 s (65536 steps, one host round trip each over a 230400-baud
+UART; 46 s on the RP2040's USB).
+
+- **How it works:** `ToolkitERT_PIL` gets the toolchain `ESP8266 GCC (RTOS SDK) | gmake (64-bit
+  Linux)`, device `Generic->32-bit Embedded Processor` (lx106: 32-bit int/long/pointer), and
+  `DenormalBehavior` `GradualUnderflow` (libgcc soft float keeps denormals). The PIL application
+  (generated code + PIL main) is linked with the SDK's own link line taken from the echo firmware
+  build: every component library except `main`, the `pil_rtio` component (rtiostream on UART0,
+  `app_main` that runs the PIL main), linker scripts and `-u` options. esptool turns it into an
+  image (version 3, as the SDK) and writes bootloader, partition table and application; the
+  bridge's DTR/RTS enter the ROM bootloader and reset the board. Opening the port afterwards does
+  not reset it.
+- **Baud rate:** 230400, the highest that MATLAB's serial rtiostream accepts (460800 and 921600
+  are "Invalid baud rate"). The UART is also the console (logs off, `sdkconfig.defaults`); the ROM
+  prints its boot message at 74880 baud before the host opens the port.
+- **SDK v3.4 workarounds** (in `pil/esp8266`, the SDK is not patched): `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`
+  (CMake 4 vs mbedtls), console kept on UART0 (`CONSOLE_UART_NONE` does not build), and
+  `-u pthread_include_pthread_cond_var_impl` (the pthread component forces a misspelt symbol).
+
 ## Known gaps
 
 - Exact .5 ties may round either way with decimal steps (affects rounded results only).

@@ -112,6 +112,11 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   tool's `Libraries` (-> `$(TOOLCHAIN_LIBS)`); a `TOOLCHAIN_LIBS` macro is overwritten by the
   template's empty one and the link "succeeds" with an empty ELF (the launcher now rejects a
   bin < 64 KB). Opening the CH340 port from MATLAB does not reset the board; pyserial does.
+  `libmwrtiostreamserial` accepts at most 230400 baud ("Invalid baud rate" above): keep
+  `PIL_BAUD` (rtiostream_esp8266.c) = `esp8266pil.paths().Baud` = 230400. After changing the
+  target side, `setup_esp8266_pil('rebuild')` and clear `work/codegen_pil_esp8266` (PIL apps are
+  not relinked when only the SDK libraries change). A `TOOLKIT_PIL_TARGET` left set in the MATLAB
+  session re-selects that target whenever the project startup runs.
 - Toolchain from a copy of the host GNU toolchain: change options with
   `bc.getOption(tool).setValue(...)`; `setOption(tool, coder.make.BuildItem(..))` drops the macro
   (`CFLAGS`) and the makefile gets ` += $(_BASIC)` ("empty variable name").

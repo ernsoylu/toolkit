@@ -13,6 +13,6 @@ p.Esptool = fullfile(p.Sdk, 'components', 'esptool_py', 'esptool', 'esptool.py')
 p.Toolchain = 'ESP8266 GCC (RTOS SDK) | gmake (64-bit Linux)';
 p.Device = 'Generic->32-bit Embedded Processor';                      % lx106: 32-bit int/long/pointer, little endian
 p.Port = getenv('ESP8266_PIL_PORT');                                  % empty: found by USB id (findBoard)
-p.Baud = 115200;                                                      % = PIL_BAUD in rtiostream_esp8266.c
+p.Baud = 230400;                                                      % = PIL_BAUD in rtiostream_esp8266.c; libmwrtiostreamserial rejects > 230400
 p.FlashArgs = '--flash_mode dio --flash_freq 40m --flash_size 4MB';
 end
