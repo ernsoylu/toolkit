@@ -42,7 +42,11 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - Library blocks go in a sub-library, not in `lib/lib.slx` (that only holds the
   Logic/Timers entries + forwarding table): logic in `lib_logic.slx` (contents built by
   `script/build_lib_logic.m`), timers in `lib_timers.slx` (whole library recreated by
-  `script/build_lib_timers.m`, never edit by hand). Masked subsystems, mask
+  `script/build_lib_timers.m`, never edit by hand), bit packing in `lib_bits.slx`
+  (recreated by `script/build_lib_bits.m`; ports built by `lib/bits_mask_init.m`), CAN
+  signals, CRC and alive counter blocks in `lib_can.slx` (`script/build_lib_can.m`, also
+  creates the `AliveStatus` enum). Bit fields (BitField*, CanSignal*)
+  share the engine `lib/field_mask_init.m`; masked blocks via `script/add_masked_block.m`. Masked subsystems, mask
   `Description` with the equation. Add each new block to its test (`build_lib_test.m` /
   `build_timers_test.m` + `timer_oracle.m`) with an independent MATLAB oracle, rerun it.
 - MAB layout for block contents: inports left / outports right, lines with
@@ -69,6 +73,11 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   `lib.slx` ("Block diagram 'lib' is shadowed by a variable").
 - Models: fixed-step discrete 0.01 s, single-tasking, ERT config copied from
   `toolkit_test` (see README "Code generation settings").
+  The config follows the MAB / MISRA Model Advisor recommendations (diagnostics as error,
+  no signed shifts). Exception: `toolkit_test` keeps `IntegerOverflowMsg` /
+  `IntegerSaturationMsg` at warning (divide-by-zero and saturation tests); library test
+  build scripts set both back to error after copying the config - keep that line in new
+  test builders.
 
 ## After changing types or constants
 
@@ -91,6 +100,34 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - Model Advisor skips masked subsystem contents: check library blocks in a harness with
   links broken and masks deleted (mask variables in the model workspace).
 - Relational Operator does not accept `Inherit: Logical` as output type.
+- Integer bit code under the MISRA config (signed shifts off, overflow = error):
+  shift in `IntScal_u32` and narrow at the end (a u8/u16 shift is promoted to signed int
+  and generated as multiply / `asr_s32`); mask bits *before* a left shift (shifting a set
+  bit out is a wrap-on-overflow error); never reinterpret u32 -> s32 with a stored-integer
+  conversion (overflow error) - sign-extend with `-1 - (s32)(~v AND m)`. Shift Arithmetic
+  `Bidirectional`: positive = right, negative = left.
+- MAB naming/indexing in block contents: no MATLAB keywords/functions as port, block or
+  signal names (`data`, `set`, `inv`, `assign`, `align`, `hold`, `sign` ... are flagged);
+  Selector/Assignment `IndexMode = 'Zero-based'`. Switch: `Criteria = 'u2 ~= 0'` with a
+  boolean control (jc_0141); make the boolean with a Data Type Conversion to `boolean`
+  (x != 0), not Compare To Zero / Relational Operator (jc_0651 flags their output type);
+  Switch `AttributesFormatString` must show Threshold, InputSameDT, LockScale, RndMeth,
+  ZeroCross and SampleTime (db_0140; see `sw_fmt` in `field_mask_init`).
+- MATLAB Function blocks with mask parameters: cast the parameters to integers in the mask
+  initialization (`CounterMax = uint8(CounterMax)`), else the code gets `#define ... (14.0)`
+  (a double constant). Set them non-tunable, `SaturateOnIntegerOverflow = false`. MAB wants
+  in the code: a header (Overview / Processing content / Arguments / Return value / Change
+  history, mp_0032), every function result in a variable (mp_0040), plain variable indices
+  (mp_0046), an integer loop counter (hisl_0102); no names that are MATLAB functions in any
+  case (`Max`, `Init` ... na_0019 / jc_0232; also enum values: `INITIAL`, jc_0900). Output
+  lines of a MATLAB Function show the propagated name (jc_0009). db_0112 (zero-based
+  indexing) cannot be met by a MATLAB Function block.
+- A feedback loop of inherited types (Unit Delay + Bitwise ops) is an under-specified data
+  type error: put a typed Data Type Conversion in the loop (`StickyFlags/F_type`).
+- Mask init that rebuilds block contents (`bits_mask_init`): adding ports redraws the icon,
+  which re-enters the init (guard it), and a library link gets the library's contents back
+  when the model loads, so decide "rebuild?" from the actual contents, never a stored flag.
+  Use `'FollowLinks','on'` to find/delete contents of a linked block.
 - A dropped `add_line` in a build script is not an error (the port just reads 0): only the
   tests catch it. Keep one call per statement, never after a `%` comment.
 

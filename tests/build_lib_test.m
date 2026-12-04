@@ -29,6 +29,7 @@ new_system(mdl); set_param(mdl,'DataDictionary','toolkit_test.sldd');
 load_system('toolkit_test'); load_system('lib_logic');
 cs = copy(getActiveConfigSet('toolkit_test')); cs.Name = 'ToolkitERT';
 attachConfigSet(mdl, cs, true); setActiveConfigSet(mdl, cs.Name);
+set_param(cs,'IntegerOverflowMsg','error','IntegerSaturationMsg','error');   % library blocks must not overflow/saturate (toolkit_test allows both: corner-case tests)
 set_param(mdl,'StopTime',num2str((N-1)*Ts));
 inNames = ["u","S","R"];                                   % port order = Dataset order
 for k = 1:numel(inNames)

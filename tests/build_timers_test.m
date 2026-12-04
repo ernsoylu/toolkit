@@ -65,6 +65,7 @@ new_system(mdl); set_param(mdl,'DataDictionary','toolkit_test.sldd');
 load_system('toolkit_test'); load_system('lib_timers');
 cs = copy(getActiveConfigSet('toolkit_test')); cs.Name = 'ToolkitERT';
 attachConfigSet(mdl, cs, true); setActiveConfigSet(mdl, cs.Name);
+set_param(cs,'IntegerOverflowMsg','error','IntegerSaturationMsg','error');   % library blocks must not overflow/saturate (toolkit_test allows both: corner-case tests)
 set_param(mdl,'StopTime',num2str((N-1)*Ts));
 inT = {'IN','boolean'; 'R','boolean'; 'PT','TimeScal0p01_u32'; 'PT_off','TimeScal0p01_u32'};
 for k = 1:4

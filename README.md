@@ -14,7 +14,7 @@ toolkit.prj                 Simulink project (open this first)
 sldd/
   datatypes.sldd            873 fixed-point types  -> datatype.h
   externs.sldd              20 constants           -> externs.h / externs.c
-  enums.sldd                4 enumerations         -> enums.h
+  enums.sldd                5 enumerations         -> enums.h
   toolkit.sldd              references datatypes + externs + enums
 tests/
   toolkit_test.sldd         references toolkit.sldd (used by both test models)
@@ -31,17 +31,27 @@ tests/
   timers_test.slx           lib_timers blocks in all modes/options, MIL + SIL harnesses
   build_timers_test.m       regenerates timers_test + input + baseline + "Timers" suite
   timer_oracle.m            independent reference of every timer mode
+  bits_test.slx             lib_bits / lib_can blocks in many configurations, MIL + SIL harnesses
+  build_bits_test.m         regenerates bits_test + input + baseline (bit-by-bit oracle) + "Bits" suite
   types_test_key.m          scaling identity (signedness, word length, slope, bias)
 script/
   add_type_family.m         creates a type family in datatypes.sldd
   build_lib_logic.m         rebuilds the contents of the lib_logic blocks
   build_lib_timers.m        recreates lib_timers + lib_timers_core
+  build_lib_bits.m          recreates lib_bits + its entry in lib.slx
+  build_lib_can.m           recreates lib_can + its entry in lib.slx
+  add_masked_block.m        masked library block helper (build_lib_bits / build_lib_can)
 lib/
   lib.slx                   top block library (Library Browser: "toolkit"), opens:
   lib_logic.slx               edge detection, SR latch
   lib_timers.slx              timer blocks (masked, link to lib_timers_core)
   lib_timers_core.slx         TimerChart Stateflow charts (one per mode set)
+  lib_bits.slx                bits: pack/unpack, join/split, write, byte swap, sticky flags, fields
+  lib_can.slx                 CAN: CanSignalUnpack/Pack (DBC layout), Crc8, Crc16, AliveCounter, AliveCheck
+  crc_table.m                 CRC lookup table for Crc8 / Crc16
   timer_mask_init.m         shared mask initialization of the timer blocks
+  bits_mask_init.m          shared mask initialization of the bits blocks (builds the ports)
+  field_mask_init.m         shared bit-field engine (BitField*, CanSignal*): builds the contents
   slblocks.m                registers lib.slx in the Library Browser
 work/                       cache + generated code (git-ignored)
 ```
@@ -134,6 +144,7 @@ temperature, which is an offset: `T_K = T_degC + DEGC2K`, `T_degC = T_K - DEGC2K
 | `SigQual` | INVALID=0, VALID, SUBSTITUTED, NOT_AVAILABLE=3 |
 | `FaultLevel` | NONE=0, INFO, WARNING, ERROR, FATAL=4 |
 | `TimerMode` | TON=0, TOF, TP, TPR, TONR, DEB, BLINK, MINONOFF=7 (lib_timers chart mode) |
+| `AliveStatus` | FIRST_MESSAGE=0, OK, OK_SOME_LOST, REPEATED, NO_NEW_DATA, WRONG_SEQUENCE=5 (lib_can AliveCheck; created by `build_lib_can`) |
 
 Project-specific fault codes belong in their own enum, not in `FaultLevel`.
 
@@ -183,8 +194,8 @@ way; everything else is bit-exact.
 ## Block library (`lib/lib.slx`)
 
 Drag blocks from the Library Browser entry **toolkit** (links stay updated). `lib.slx`
-only holds the two sub-libraries **Logic** (`lib_logic.slx`) and **Timers**
-(`lib_timers.slx`); its forwarding table redirects old `lib/RisingEdge` ... links to
+only holds the sub-libraries **Logic** (`lib_logic.slx`), **Timers**
+(`lib_timers.slx`), **Bits** (`lib_bits.slx`) and **CAN** (`lib_can.slx`); its forwarding table redirects old `lib/RisingEdge` ... links to
 `lib_logic`.
 
 Blocks follow MAB: inports left / outports right, orthogonal named lines (lines from
@@ -268,12 +279,110 @@ input ports.
   the call site. Mask changes go in `lib/timer_mask_init.m`; the library is recreated by
   `script/build_lib_timers.m`.
 
+### Bits (`lib_bits.slx`)
+
+Pack booleans / bytes / 16-bit words into unsigned integers and back. Words use
+`IntScal_u8 / IntScal_u16 / IntScal_u32`; part 0 (`bit0`, `byte0`, `word0`) is the least
+significant. Inherited sample time; integer-only code (shift and OR / AND).
+
+| Block | Ports | Mask | Function |
+|-------|-------|------|----------|
+| `BitPack` | `bit0 .. bit(N-1)` (boolean) -> `y` | Word length 8/16/32, N (default 32) | `y = OR of bit_k << k`; bits N.. are 0 |
+| `BitUnpack` | `u` -> `bit0 .. bit(N-1)` (boolean) | Word length 8/16/32, N | `bit_k = (u >> k) AND 1`; bits N.. ignored |
+| `WordJoin` | `byte0..` / `word0..` -> `y` | 4 x u8 -> u32, 2 x u16 -> u32, 2 x u8 -> u16 | `y = OR of part_k << (w*k)` |
+| `WordSplit` | `u` -> `byte0..` / `word0..` | u32 -> 4 x u8, u32 -> 2 x u16, u16 -> 2 x u8 | `part_k = (u >> w*k) AND (2^w - 1)` |
+
+The ports follow the mask: changing the word length, N or the format rebuilds the block
+contents (`lib/bits_mask_init.m`) and resizes the block. Inside: Mux -> Data Type
+Conversion -> Shift Arithmetic (shift vector `w*k`) -> Bitwise OR across the elements
+(unpack: Shift -> Bitwise AND -> Data Type Conversion -> Demux).
+
+| Block | Ports | Mask | Function |
+|-------|-------|------|----------|
+| `BitWrite` | `u`, `v` (boolean) -> `y` | bit index k | `y = v ? (u OR 2^k) : (u AND NOT 2^k)` (Bit Set / Bit Clear + Switch) |
+| `ByteSwap` | `u` -> `y` | Word length 16/32 | byte k -> byte n-1-k (Intel <-> Motorola) |
+| `StickyFlags` | `flags_set`, `flags_clr` -> `F` | Word length, IC | `F = (F(k-1) OR flags_set) AND NOT flags_clr`; clear wins; fault / status words |
+| `BitFieldExtract` | `u` -> `y` | Word length, start, length, signed, output type | bits start..start+len-1, sign-extended if signed |
+| `BitFieldInsert` | `u`, `value` -> `y` | Word length, start, length, signed | writes the value's bits, other bits unchanged |
+
+### CAN (`lib_can.slx`)
+
+Signals of a CAN / CAN FD frame (`IntScal_u8` vector, 8 bytes up to 64) laid out as in a
+DBC file, plus the CRC and alive counter building blocks of AUTOSAR E2E protection.
+
+| Block | Ports | Function |
+|-------|-------|----------|
+| `CanSignalUnpack` | `frame` -> `value` | reads the signal |
+| `CanSignalPack` | `frame`, `value` -> `frame_out` | writes the signal, other bits of the frame unchanged |
+
+Mask: frame length (bytes), start bit, length (1..32), byte order, signed; unpack also the
+output type.
+
+- **Byte order:** *Intel* (little-endian): start bit = LSB, frame bit f = 8*byte + bit.
+  *Motorola* (big-endian): start bit = **MSB** in DBC (Vector) numbering, the signal runs
+  down within a byte and continues at bit 7 of the next byte. Values copy straight from
+  the DBC.
+- **Physical value:** output type *auto* = smallest `IntScal` holding the raw value. Any
+  other type receives the raw value as its stored integer, so a type whose step equals the
+  DBC factor gives the physical value with no arithmetic (factor 0.01 -> `NumScal0p01_u16`).
+  DBC offsets are not applied. Pack writes the stored integer of `value` the same way.
+- **Engine** (`lib/field_mask_init.m`, shared with `BitFieldExtract` / `BitFieldInsert`):
+  per frame element, AND the field bits, then shift (Bidirectional Shift Arithmetic,
+  positive = right), then OR. Bits are masked *before* a left shift, so nothing is shifted
+  out. Signed values use integer subtraction only: `y = sign ? -1 - (s32)(~v AND m) :
+  (s32)(v AND m)` with `m = 2^(len-1) - 1` (insert: `v < 0 ? ~(u32)(-(v+1)) : (u32)v`).
+  There are no signed shifts, no bitwise operations on signed values and no stored-integer
+  reinterpretation: the MISRA configuration reports all three as overflow.
+  Changing the mask rebuilds the contents; the signature that decides "rebuild?" is kept
+  in the contents (output port Description), so a library link that reverts on load is
+  rebuilt.
+
+**CRC and alive counter** (building blocks for AUTOSAR E2E; full E2E profiles later, as
+their own library):
+
+| Block | Ports | Mask | Function |
+|-------|-------|------|----------|
+| `Crc8` | `bytes` -> `crc` (uint8) | polynomial SAE J1850 `0x1D` / 8H2F `0x2F`, start value, XorOut | CRC-8 over all input bytes, MSB first; defaults start value = XorOut = `0xFF` = AUTOSAR `Crc_CalculateCRC8` (check `0x4B`) / `Crc_CalculateCRC8H2F` (check `0xDF`) |
+| `Crc16` | `bytes` -> `crc` (uint16) | start value, XorOut | CRC-16 CCITT-FALSE `0x1021`; defaults start `0xFFFF`, XorOut 0 = `Crc_CalculateCRC16` (check `0x29B1`) |
+| `AliveCounter` | -> `counter` (uint8) | CounterMax (1..255), sample time | 0, 1, .., CounterMax, 0, .. one step per execution, starts at 0 |
+| `AliveCheck` | `counter`, `rx` (boolean) -> `status` (`AliveStatus`) | CounterMax, MaxDelta | see below |
+
+- CRC: one table lookup per byte (`lib/crc_table.m`, 256 entries, constant in the code),
+  in a MATLAB Function block, computed in `uint32` (no signed shifts). The CRC covers the
+  whole input vector: pick bytes (e.g. all but the CRC byte) with a Selector first.
+- `AliveCheck`, per step: `rx` false -> `NO_NEW_DATA`; counter > CounterMax ->
+  `WRONG_SEQUENCE` (reference kept); first message -> `FIRST_MESSAGE`; otherwise
+  `d = (counter - previous) mod (CounterMax + 1)`: 0 `REPEATED`, 1 `OK`, 2..MaxDelta `OK_SOME_LOST`, larger `WRONG_SEQUENCE`
+  (resynchronises to the new counter). Debouncing the status over several messages is up to
+  the user (a later E2E state machine).
+
 ## Code generation settings
 
 `ert.tlc`, ARM Cortex-M (`long long` enabled, portable word sizes for SIL),
 fixed-step discrete 0.01 s, single-tasking, non-reusable function interface,
 inlined parameters, no non-finites / continuous time / MAT-file logging,
 MISRA-style parentheses and casts, shared utility functions.
+
+Set to the values recommended by the MAB, MISRA Simulink/Stateflow and MISRA C:2012
+Model Advisor checks (jc_0021, jc_0806, na_0010, hisl_0047/0053/0074/0311/0314,
+`misra.CodeGenSettings`):
+
+- diagnostics as **error**: integer overflow and saturation, Inf/NaN, signal range,
+  matrix singularity, under-specified data types, unconnected inputs/outputs/lines,
+  duplicate data stores, variant condition mismatch, bus treated as vector, and the
+  Stateflow diagnostics (unreachable paths, transitions outside the natural parent,
+  self transitions, execute at initialization, undirected broadcasts ...);
+- code: **no signed shifts** (`EnableSignedLeftShifts`/`EnableSignedRightShifts` off), no
+  recursion, asserts disabled, default cases kept (`SuppressUnreachableDefaultCases`
+  off), no shared constants, expression order preserved, MATLAB Function comments on.
+
+The master copy is the `toolkit_test` configuration; every test model copies it when it
+is built. One deliberate exception: `toolkit_test` and `toolkit_types_test` keep
+`IntegerOverflowMsg` and `IntegerSaturationMsg` at `warning`, because their divide-by-zero
+and saturating-arithmetic cases overflow and saturate on purpose. The library test models
+(`lib_test`, `timers_test`, `bits_test`) set both back to `error`, so every library block is
+simulated with overflow and saturation as errors. Production models
+should use `error`.
 
 ## Running the tests
 
@@ -292,6 +401,8 @@ results = runtests('tests/toolkit_test.mldatx')
 | Library | `Lib_SIL` | generated code vs the same baseline |
 | Timers | `Timers_MIL` | `timers_test` (27 instances: every mode, PT literal / `Simulink.Parameter` / input port, TaskRate 0.01/0.02/0.1 and parameter, 16/32-bit, IC, start lock, R) vs `timer_oracle`, zero tolerance |
 | Timers | `Timers_SIL` | generated code vs the same baseline |
+| Bits | `Bits_MIL` | `bits_test` (45 instances: pack/unpack/join/split in every word length and format with N = 20 and 1, BitWrite, ByteSwap 16/32, StickyFlags, field extract/insert unsigned / signed / 32-bit signed / scaled output, CAN unpack/pack Intel and Motorola, unsigned / signed / 32-bit, Crc8 J1850 / 8H2F / custom start value, Crc16 default / custom, AliveCounter CounterMax 14 / 255, AliveCheck MaxDelta 3 / 1 on a counter stream with gaps, repeats, jumps and out-of-range values; pack -> unpack round trip; inputs 0, max, walking 1/0, alternating, random) vs a bit-by-bit integer oracle, zero tolerance |
+| Bits | `Bits_SIL` | generated code vs the same baseline |
 
 Inputs run at 0.01 s for 2.55 s (DataTypes: 256 samples per distinct scaling, edge values
 min/max/0/+-1 step/+-1.0 crossed, plus random values).
@@ -304,6 +415,9 @@ run('script/build_lib_logic.m')   % after changing a lib_logic block
 run('tests/build_lib_test.m')     % ... then its test
 run('script/build_lib_timers.m')  % after changing a timer block or the chart
 run('tests/build_timers_test.m')  % ... then its test
+run('script/build_lib_bits.m')    % after changing a bits block
+run('script/build_lib_can.m')     % after changing a CAN block
+run('tests/build_bits_test.m')    % ... then the bits + CAN test
 ```
 
 ## Known gaps
