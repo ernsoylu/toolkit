@@ -46,7 +46,7 @@ lib/
   lib_logic.slx               edge detection, SR latch
   lib_timers.slx              timer blocks (masked, link to lib_timers_core)
   lib_timers_core.slx         TimerChart Stateflow charts (one per mode set)
-  lib_bits.slx                bits: pack/unpack, join/split, write, byte swap, sticky flags, fields
+  lib_bits.slx                bits: pack/unpack, join/split, write, byte swap, sticky flags, fields, rotate, popcount, parity, find first set
   lib_can.slx                 CAN: CanSignalUnpack/Pack (DBC layout), Crc8, Crc16, AliveCounter, AliveCheck
   crc_table.m                 CRC lookup table for Crc8 / Crc16
   timer_mask_init.m         shared mask initialization of the timer blocks
@@ -304,6 +304,14 @@ Conversion -> Shift Arithmetic (shift vector `w*k`) -> Bitwise OR across the ele
 | `StickyFlags` | `flags_set`, `flags_clr` -> `F` | Word length, IC | `F = (F(k-1) OR flags_set) AND NOT flags_clr`; clear wins; fault / status words |
 | `BitFieldExtract` | `u` -> `y` | Word length, start, length, signed, output type | bits start..start+len-1, sign-extended if signed |
 | `BitFieldInsert` | `u`, `value` -> `y` | Word length, start, length, signed | writes the value's bits, other bits unchanged |
+| `Rotate` | `u` -> `y` | Word length 8/16/32, left/right, bits r (0 .. n-1) | left: `((u AND (2^(n-r)-1)) << r) OR (u >> (n-r))`; right by r = left by n-r |
+| `PopCount` | `u` -> `bit_count` (IntScal_u8) | Word length | number of set bits |
+| `Parity` | `u` -> `odd` (boolean) | Word length | XOR of all bits (true = odd number of set bits) |
+| `FindFirstSet` | `u` -> `idx` (IntScal_u8) | Word length | index of the lowest set bit (= trailing zeros); n when u = 0 |
+
+`Rotate`, `PopCount`, `Parity` and `FindFirstSet` repeat u into a u32 vector (Selector),
+then shift and mask each copy (bit k = `(u >> k) AND 1`) and combine the copies with a
+Bitwise OR / XOR, a Sum of Elements or a Switch + MinMax: no loops, no MATLAB Function.
 
 ### CAN (`lib_can.slx`)
 
@@ -401,7 +409,7 @@ results = runtests('tests/toolkit_test.mldatx')
 | Library | `Lib_SIL` | generated code vs the same baseline |
 | Timers | `Timers_MIL` | `timers_test` (27 instances: every mode, PT literal / `Simulink.Parameter` / input port, TaskRate 0.01/0.02/0.1 and parameter, 16/32-bit, IC, start lock, R) vs `timer_oracle`, zero tolerance |
 | Timers | `Timers_SIL` | generated code vs the same baseline |
-| Bits | `Bits_MIL` | `bits_test` (45 instances: pack/unpack/join/split in every word length and format with N = 20 and 1, BitWrite, ByteSwap 16/32, StickyFlags, field extract/insert unsigned / signed / 32-bit signed / scaled output, CAN unpack/pack Intel and Motorola, unsigned / signed / 32-bit, Crc8 J1850 / 8H2F / custom start value, Crc16 default / custom, AliveCounter CounterMax 14 / 255, AliveCheck MaxDelta 3 / 1 on a counter stream with gaps, repeats, jumps and out-of-range values; pack -> unpack round trip; inputs 0, max, walking 1/0, alternating, random) vs a bit-by-bit integer oracle, zero tolerance |
+| Bits | `Bits_MIL` | `bits_test` (57 instances: pack/unpack/join/split in every word length and format with N = 20 and 1, BitWrite, ByteSwap 16/32, StickyFlags, Rotate left/right 8/16/32 by 0 / 3 / 5 / 31, PopCount / Parity / FindFirstSet in every word length, field extract/insert unsigned / signed / 32-bit signed / scaled output, CAN unpack/pack Intel and Motorola, unsigned / signed / 32-bit, Crc8 J1850 / 8H2F / custom start value, Crc16 default / custom, AliveCounter CounterMax 14 / 255, AliveCheck MaxDelta 3 / 1 on a counter stream with gaps, repeats, jumps and out-of-range values; pack -> unpack round trip; inputs 0, max, walking 1/0, alternating, random) vs a bit-by-bit integer oracle, zero tolerance |
 | Bits | `Bits_SIL` | generated code vs the same baseline |
 
 Inputs run at 0.01 s for 2.55 s (DataTypes: 256 samples per distinct scaling, edge values

@@ -42,7 +42,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - Library blocks go in a sub-library, not in `lib/lib.slx` (that only holds the
   Logic/Timers entries + forwarding table): logic in `lib_logic.slx` (contents built by
   `script/build_lib_logic.m`), timers in `lib_timers.slx` (whole library recreated by
-  `script/build_lib_timers.m`, never edit by hand), bit packing in `lib_bits.slx`
+  `script/build_lib_timers.m`, never edit by hand), bit packing and bit counting (rotate, popcount, parity, find first set) in `lib_bits.slx`
   (recreated by `script/build_lib_bits.m`; ports built by `lib/bits_mask_init.m`), CAN
   signals, CRC and alive counter blocks in `lib_can.slx` (`script/build_lib_can.m`, also
   creates the `AliveStatus` enum). Bit fields (BitField*, CanSignal*)

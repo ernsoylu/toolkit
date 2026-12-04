@@ -69,7 +69,19 @@ T = { % instance  block                       params                            
     'AC14'     'lib_can/AliveCounter'      {}                                                                     {}                 ''
     'AC255'    'lib_can/AliveCounter'      {'CounterMax','255'}                                                     {}                 ''
     'AK3'      'lib_can/AliveCheck'        {'CounterMax','14','MaxDelta','3'}                                    {'cnt','rx'}       ''
-    'AK1'      'lib_can/AliveCheck'        {'CounterMax','14','MaxDelta','1'}                                    {'cnt','rx'}       ''};
+    'AK1'      'lib_can/AliveCheck'        {'CounterMax','14','MaxDelta','1'}                                    {'cnt','rx'}       ''
+    'RL32_5'   'lib_bits/Rotate'           {'WordLength','32','Direction','left','Bits','5'}                      {'w32'}            ''
+    'RR16_3'   'lib_bits/Rotate'           {'WordLength','16','Direction','right','Bits','3'}                     {'w16'}            ''
+    'RL8_0'    'lib_bits/Rotate'           {'WordLength','8','Bits','0'}                                          {'w8'}             ''
+    'RR32_31'  'lib_bits/Rotate'           {'WordLength','32','Direction','right','Bits','31'}                    {'w32'}            ''
+    'PC32'     'lib_bits/PopCount'         {'WordLength','32'}                                                    {'w32'}            ''
+    'PC16'     'lib_bits/PopCount'         {'WordLength','16'}                                                    {'w16'}            ''
+    'PC8'      'lib_bits/PopCount'         {'WordLength','8'}                                                     {'w8'}             ''
+    'PA32'     'lib_bits/Parity'           {'WordLength','32'}                                                    {'w32'}            ''
+    'PA8'      'lib_bits/Parity'           {'WordLength','8'}                                                     {'w8'}             ''
+    'FF32'     'lib_bits/FindFirstSet'     {'WordLength','32'}                                                    {'w32'}            ''
+    'FF16'     'lib_bits/FindFirstSet'     {'WordLength','16'}                                                    {'w16'}            ''
+    'FF8'      'lib_bits/FindFirstSet'     {'WordLength','8'}                                                     {'w8'}             ''};
 
 % ---- model ----
 if bdIsLoaded(mdl), close_system(mdl,0); end
@@ -253,6 +265,20 @@ switch blk
         z(X{2}) = bitset(z(X{2}), k+1, 1); z(~X{2}) = bitset(z(~X{2}), k+1, 0);
     case 'ByteSwap'
         z = swapbytes(X{1});
+    case 'Rotate'                                            % bit k moves to bit (k + r) mod n, right = -r
+        n = str2double(p.WordLength); r = str2double(p.Bits);
+        if isfield(p,'Direction') && strcmp(p.Direction,'right'), r = -r; end
+        x = X{1}; z = zeros(size(x), 'uint64');
+        for k = 0:n-1, z = bitor(z, bitshift(uint64(bitget(x, k+1)), mod(k + r, n))); end
+        z = cast(z, class(x));
+    case {'PopCount','Parity','FindFirstSet'}                % bit by bit, from the top: f ends at the lowest set bit
+        n = str2double(p.WordLength); x = X{1}; c = zeros(N,1); f = n*ones(N,1);
+        for k = n-1:-1:0, bk = double(bitget(x, k+1)); c = c + bk; f(bk == 1) = k; end
+        switch blk
+            case 'PopCount', z = uint8(c);
+            case 'Parity', z = mod(c, 2) == 1;
+            otherwise, z = uint8(f);
+        end
     case 'StickyFlags'                                       % sequential definition
         z = X{1}; F = cast(str2double(p.IC), class(z));
         for i = 1:numel(z), F = bitand(bitor(F, X{1}(i)), bitcmp(X{2}(i))); z(i) = F; end

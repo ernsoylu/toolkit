@@ -3,6 +3,7 @@
 %   BitPack, BitUnpack, WordJoin, WordSplit : contents built by lib/bits_mask_init.m
 %   BitFieldExtract, BitFieldInsert        : contents built by lib/field_mask_init.m
 %   BitWrite, ByteSwap, StickyFlags        : fixed contents built below
+%   Rotate, PopCount, Parity, FindFirstSet : fixed contents built below (u32 vector of copies)
 % Part k = bits k*w .. k*w+w-1 of the word (bit0 / byte0 / word0 = least significant).
 
 proj = currentProject; ld = fullfile(char(proj.RootFolder),'lib'); L = 'lib_bits';
@@ -87,6 +88,33 @@ add_masked_block([L '/StickyFlags'], [1060 40 1170 100], ['Latches flag bits unt
     'port_label(''output'',1,''F'');']), 'on');
 sticky([L '/StickyFlags']);
 
+% ---- word -> per-bit vector blocks (no loops, no MATLAB Function) ----
+wlp = {'WordLength','popup','Word length [bit]','32',W};
+add_masked_block([L '/Rotate'], [40 320 150 380], ['Rotates the bits of an unsigned word by Bits positions ' ...
+    '(bits leaving one end enter at the other): left: y = ((u AND (2^(n-r) - 1)) << r) OR (u >> (n-r)), ' ...
+    'right by r = left by n-r. Each part is masked before it is shifted; computed in u32.'], ...
+    [wlp; {'Direction','popup','Direction','left',{'left','right'}; 'Bits','edit','Bits r (0 .. word length - 1)','1',[]}], ...
+    sprintf(['n = str2double(WordLength);\n' ...
+    'if ~(isscalar(Bits) && Bits == round(Bits) && Bits >= 0 && Bits < n)\n' ...
+    '    error(''lib_bits:Bits'',''%%s: Bits must be an integer 0 .. %%d.'', gcb, n - 1); end\n' ...
+    'r = Bits; if strcmp(Direction, ''right''), r = mod(n - r, n); end   %% as a left rotation\n' ...
+    'lo = 2^(n - r) - 1; bm = [lo, 2^n - 1 - lo]; sh = [-r, mod(n - r, n)];   %% shift: negative = left\n' ...
+    '%s'], typeset({'u','narrow'})), ...
+    sprintf('disp(sprintf(''rotate %%s %%d'', Direction, Bits));\nport_label(''input'',1,''u'');\nport_label(''output'',1,''y'');'), 'on');
+rotate([L '/Rotate']);
+bp = {'PopCount', 'Number of set bits of an unsigned word: y = sum of ((u >> k) AND 1), k = 0 .. n-1. Output IntScal_u8.', 'bit_count';
+      'Parity',   'Parity of an unsigned word: y = XOR of all bits (true when the number of set bits is odd).', 'odd';
+      'FindFirstSet', ['Index of the lowest set bit of an unsigned word (= number of trailing zeros): y = min over k of ' ...
+                      '(bit k set ? k : n), so y = n (word length) when u = 0. Output IntScal_u8.'], 'idx'};
+for i = 1:size(bp,1)
+    b = [L '/' bp{i,1}]; x = 210 + (i-1)*170;
+    add_masked_block(b, [x 320 x+110 380], bp{i,2}, wlp, ...
+        sprintf('n = str2double(WordLength); sh = 0:n-1; idx = 0:n-1;   %% shift: positive = right\n%s', typeset({'u'})), ...
+        sprintf('disp([''%s u'' WordLength]);\nport_label(''input'',1,''u'');\nport_label(''output'',1,''%s'');', ...
+        lower(bp{i,1}), bp{i,3}), 'on');
+    bitcount(b, bp{i,1}, bp{i,3});
+end
+
 set_param(L,'Lock','on'); save_system(L, f); addFile(proj, f);
 
 % ---- "Bits" entry in lib.slx (opens lib_bits)
@@ -94,18 +122,17 @@ load_system('lib'); set_param('lib','Lock','off');
 e = 'lib/Bits'; if getSimulinkBlockHandle(e) > 0, delete_block(e); end
 add_block('built-in/Subsystem', e, 'Position',[420 60 540 140], 'OpenFcn', L, ...
     'Description',['Opens lib_bits: BitPack, BitUnpack, WordJoin, WordSplit, BitWrite, ByteSwap, ' ...
-    'StickyFlags, BitFieldExtract, BitFieldInsert.']);
+    'StickyFlags, BitFieldExtract, BitFieldInsert, Rotate, PopCount, Parity, FindFirstSet.']);
 mk = Simulink.Mask.create(e); mk.Display = 'disp(''Bits\npack, fields, flags'')';
 set_param('lib','Lock','on'); save_system('lib');
-fprintf('%s: %d blocks\n', L, size(B,1) + 5);
+fprintf('%s: %d blocks\n', L, size(B,1) + 9);
 
 % ======================================================================
 function bitwrite(b)
 put(b, 'simulink/Sources/In1', 'u', 20, 20); put(b, 'simulink/Sources/In1', 'v', 20, 100, 'OutDataTypeStr', 'boolean');
 put(b, 'simulink/Logic and Bit Operations/Bit Set', 'set_bit', 160, 20, 'iBit', 'BitIndex');
 put(b, 'simulink/Logic and Bit Operations/Bit Clear', 'clear_bit', 160, 180, 'iBit', 'BitIndex');
-add_block('simulink/Signal Routing/Switch', [b '/select'], 'Position', [300 -20 350 220], 'Criteria', 'u2 ~= 0', 'AttributesFormatString', ...
-    sprintf('%%<Criteria>, threshold %%<Threshold>\nsame DT: %%<InputSameDT>, lock: %%<LockScale>\n%%<RndMeth>, ZC: %%<ZeroCross>, Ts = %%<SampleTime>'));
+add_block('simulink/Signal Routing/Switch', [b '/select'], 'Position', [300 -20 350 220], 'Criteria', 'u2 ~= 0', 'AttributesFormatString', sw_fmt());
 put(b, 'simulink/Sinks/Out1', 'y', 440, 100);
 nl(b, 'u/1', 'set_bit/1', 'u'); nl(b, 'u/1', 'clear_bit/1', ''); nl(b, 'v/1', 'select/2', 'v');
 nl(b, 'set_bit/1', 'select/1', 'u_set'); nl(b, 'clear_bit/1', 'select/3', 'u_cleared'); nl(b, 'select/1', 'y/1', 'y');
@@ -148,6 +175,98 @@ nl(b, 'collect/1', 'apply_clr/1', 'flags_or'); nl(b, 'not_clr/1', 'apply_clr/2',
 nl(b, 'F_type/1', 'F/1', 'F'); nl(b, 'F_type/1', 'F_prev/1', ''); nl(b, 'F_prev/1', 'collect/1', 'F_prev');
 note(b, 'flags_set, flags_clr (IntScal_u<word length>)', ['F = (F_prev OR flags_set) AND NOT flags_clr; F_prev = F of the previous step ' ...
     '(IC at start). F_type fixes the loop type (no code).'], 'F (IntScal_u<word length>)');
+end
+
+function rotate(b)
+% two copies of u: low part masked then shifted left by r, high part masked then shifted right by n-r
+copies(b, 2, {'parts','and'; 'move_parts','shift'});
+put(b, 'simulink/Logic and Bit Operations/Bitwise Operator', 'or_parts', 600, 60, 'logicop','OR','UseBitMask','off','NumInputPorts','1');
+put(b, 'simulink/Signal Attributes/Data Type Conversion', 'narrow', 720, 60, 'OutDataTypeStr', 'IntScal_u32', 'AttributesFormatString', dtc_fmt());
+put(b, 'simulink/Sinks/Out1', 'y', 840, 60);
+nl(b, 'move_parts/1', 'or_parts/1', 'parts_moved'); nl(b, 'or_parts/1', 'narrow/1', 'y_wide'); nl(b, 'narrow/1', 'y/1', 'y');
+note(b, 'u (IntScal_u<word length>)', ['part 1 = (u AND (2^(n-r) - 1)) << r, part 2 = (u AND NOT (2^(n-r) - 1)) >> (n-r), ' ...
+    'y = part 1 OR part 2 (r = left rotation, right by r = left by n-r); computed in u32.'], 'y (type of u)');
+end
+
+function bitcount(b, kind, out)
+% n copies of u, copy k shifted right by k and masked to bit 0: the bits of u as a u32 vector
+copies(b, 'n', {'shift_down','shift'; 'bit_k','and'});
+set_param([b '/bit_k'], 'BitMask', '1');
+switch kind
+    case 'PopCount'
+        % inherited sum type (jc_0651), narrowed by a conversion (the count is at most 32)
+        put(b, 'simulink/Math Operations/Sum of Elements', 'count_bits', 600, 60, 'SaturateOnIntegerOverflow', 'off', ...
+            'AttributesFormatString', sprintf(['%%<CollapseMode>, dim %%<CollapseDim>, same DT: %%<InputSameDT>\n' ...
+            'acc: %%<AccumDataTypeStr>, lock: %%<LockScale>\n%%<RndMeth>, Ts = %%<SampleTime>']));
+        put(b, 'simulink/Signal Attributes/Data Type Conversion', 'narrow', 720, 60, 'OutDataTypeStr', 'IntScal_u8', 'AttributesFormatString', dtc_fmt());
+        put(b, 'simulink/Sinks/Out1', out, 840, 60);
+        nl(b, 'bit_k/1', 'count_bits/1', 'bits'); nl(b, 'count_bits/1', 'narrow/1', 'sum_wide'); nl(b, 'narrow/1', [out '/1'], out);
+        d = 'bit_k = (u >> k) AND 1, y = sum of bit_k (u32 sum, narrowed to IntScal_u8: at most 32).';
+        o = 'bit_count (IntScal_u8)';
+    case 'Parity'
+        put(b, 'simulink/Logic and Bit Operations/Bitwise Operator', 'xor_bits', 600, 60, 'logicop','XOR','UseBitMask','off','NumInputPorts','1');
+        put(b, 'simulink/Signal Attributes/Data Type Conversion', 'is_odd', 720, 60, 'OutDataTypeStr', 'boolean', 'AttributesFormatString', dtc_fmt());
+        put(b, 'simulink/Sinks/Out1', out, 840, 60);
+        nl(b, 'bit_k/1', 'xor_bits/1', 'bits'); nl(b, 'xor_bits/1', 'is_odd/1', 'parity_bit'); nl(b, 'is_odd/1', [out '/1'], out);
+        d = 'bit_k = (u >> k) AND 1, y = (XOR of bit_k) ~= 0.';
+        o = 'odd (boolean)';
+    case 'FindFirstSet'
+        % per bit: k if set, else n; the minimum is the lowest set bit (n when u = 0)
+        put(b, 'simulink/Signal Attributes/Data Type Conversion', 'is_set', 600, 60, 'OutDataTypeStr', 'boolean', 'AttributesFormatString', dtc_fmt());
+        cf = {'OutDataTypeStr', 'IntScal_u8', 'AttributesFormatString', sprintf(['%%<OutDataTypeStr>, 1-D: %%<VectorParams1D>\n' ...
+            '%%<SamplingMode>, lock: %%<LockScale>\nTs = %%<SampleTime>, frame %%<FramePeriod>'])};
+        put(b, 'simulink/Sources/Constant', 'bit_index', 600, -20, 'Value', 'idx', cf{:});
+        put(b, 'simulink/Sources/Constant', 'not_found', 600, 140, 'Value', 'n', cf{:});
+        add_block('simulink/Signal Routing/Switch', [b '/candidate'], 'Position', [720 -60 770 180], 'Criteria', 'u2 ~= 0', ...
+            'AttributesFormatString', sw_fmt());
+        put(b, 'simulink/Math Operations/MinMax', 'lowest', 840, 60, 'Function', 'min', 'Inputs', '1', 'AttributesFormatString', ...
+            sprintf('%%<Function>, same DT: %%<InputSameDT>\nlock: %%<LockScale>, %%<RndMeth>\nZC: %%<ZeroCross>, Ts = %%<SampleTime>'));
+        put(b, 'simulink/Sinks/Out1', out, 960, 60);
+        nl(b, 'bit_k/1', 'is_set/1', 'bits'); nl(b, 'bit_index/1', 'candidate/1', 'bit_index'); nl(b, 'is_set/1', 'candidate/2', 'bit_set');
+        nl(b, 'not_found/1', 'candidate/3', 'not_found'); nl(b, 'candidate/1', 'lowest/1', 'candidates'); nl(b, 'lowest/1', [out '/1'], out);
+        d = 'bit_k = (u >> k) AND 1, candidate_k = bit_k ? k : n, y = min of candidate_k (n when u = 0).';
+        o = 'idx (IntScal_u8)';
+end
+note(b, 'u (IntScal_u<word length>)', d, o);
+end
+
+function copies(b, n, ops)
+% common front: u -> u32 -> n copies -> ops{1} -> ops{2} ('and' = AND bm, 'shift' = shift by sh)
+% (u16/u8 shifts are promoted to signed int, so everything runs in u32)
+if isnumeric(n), n = num2str(n); end
+put(b, 'simulink/Sources/In1', 'u', 20, 60, 'OutDataTypeStr', 'IntScal_u32');
+put(b, 'simulink/Signal Attributes/Data Type Conversion', 'widen', 120, 60, 'OutDataTypeStr', 'IntScal_u32', 'AttributesFormatString', dtc_fmt());
+put(b, 'simulink/Signal Routing/Selector', 'repeat', 240, 60, 'IndexMode', 'Zero-based', 'IndexOptionArray', {'Index vector (dialog)'}, ...
+    'IndexParamArray', {sprintf('zeros(1, %s)', n)}, 'InputPortWidth', '1');
+for k = 1:2
+    x = 240 + 120*k;
+    if strcmp(ops{k,2}, 'and')
+        put(b, 'simulink/Logic and Bit Operations/Bitwise Operator', ops{k,1}, x, 60, 'logicop','AND','UseBitMask','on','BitMask','bm');
+    else
+        put(b, 'simulink/Logic and Bit Operations/Shift Arithmetic', ops{k,1}, x, 60, 'BitShiftNumberSource','Dialog', ...
+            'BitShiftDirection','Bidirectional','BitShiftNumber','sh');
+    end
+end
+nl(b, 'u/1', 'widen/1', 'u'); nl(b, 'widen/1', 'repeat/1', 'u_wide'); nl(b, 'repeat/1', [ops{1,1} '/1'], 'u_copies');
+nl(b, [ops{1,1} '/1'], [ops{2,1} '/1'], ops{1,1});
+end
+
+function s = typeset(p)
+% mask init: input (and narrow) type follows the word length (skipped in the locked library)
+s = sprintf(['t = [''IntScal_u'' WordLength]; bd = bdroot(gcb);\n' ...
+    'if ~(strcmp(get_param(bd,''BlockDiagramType''),''library'') && strcmp(get_param(bd,''Lock''),''on''))\n' ...
+    '    for p = {%s}, q = [gcb ''/'' p{1}]; ' ...
+    'if ~strcmp(get_param(q,''OutDataTypeStr''), t), set_param(q,''OutDataTypeStr'',t); end, end\nend'], ...
+    strjoin(strcat('''', p, ''''), ','));
+end
+
+function s = sw_fmt()
+% MAB db_0140: Switch parameters shown under the block
+s = sprintf('%%<Criteria>, threshold %%<Threshold>\nsame DT: %%<InputSameDT>, lock: %%<LockScale>\n%%<RndMeth>, ZC: %%<ZeroCross>, Ts = %%<SampleTime>');
+end
+
+function s = dtc_fmt()
+s = sprintf('%%<RndMeth>, %%<ConvertRealWorld>\nlock: %%<LockScale>, Ts = %%<SampleTime>');
 end
 
 function put(b, src, name, x, y, varargin)
