@@ -45,7 +45,8 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   `script/build_lib_timers.m`, never edit by hand), bit packing and bit counting (rotate, popcount, parity, find first set) in `lib_bits.slx`
   (recreated by `script/build_lib_bits.m`; ports built by `lib/bits_mask_init.m`), CAN
   signals, CRC and alive counter blocks in `lib_can.slx` (`script/build_lib_can.m`, also
-  creates the `AliveStatus` enum). Bit fields (BitField*, CanSignal*)
+  creates the `AliveStatus` enum), integer math (sin/cos/tan, atan2, asin/acos, angle <-> phase, sqrt, 1/sqrt, log2/ln, exp2/exp) in `lib_math.slx`
+  (`script/build_lib_math.m`, test `build_math_test.m`). Bit fields (BitField*, CanSignal*)
   share the engine `lib/field_mask_init.m`; masked blocks via `script/add_masked_block.m`. Masked subsystems, mask
   `Description` with the equation. Add each new block to its test (`build_lib_test.m` /
   `build_timers_test.m` + `timer_oracle.m`) with an independent MATLAB oracle, rerun it.
@@ -83,7 +84,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 
 1. `run('tests/build_types_test.m')` - rebuilds `toolkit_types_test`, its harnesses,
    input MAT and oracle MAT from the dictionaries.
-2. `runtests('tests/toolkit_test.mldatx')` - all 6 test cases must pass.
+2. `runtests('tests/toolkit_test.mldatx')` - all test cases must pass (12: six suites x MIL/SIL).
 3. If `toolkit_test` config changes, recreate its harnesses (`sltest.harness.delete`
    / `create`): harnesses keep a copy of the config from creation time and fail with
    `MdlRefInconsistentOptimSettingsStr`.
@@ -131,6 +132,54 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - A dropped `add_line` in a build script is not an error (the port just reads 0): only the
   tests catch it. Keep one call per statement, never after a `%` comment.
 
+- lib_math (no libm, no float): angles as a phase `IntScal_u16`, 2^16 = one turn (quadrant
+  = top bits, wraps for free); cores work on unsigned Q-format magnitudes (`fixdt(0,16,15)`)
+  and apply the sign last (exact odd symmetry); convert to decimal types only at the output
+  (Data Type Conversion `Nearest` on the unsigned magnitude = exact rounding). A decimal
+  factor needs enough fraction bits: split it (`1 + 45128/2^20`, `AngleToPhase`) rather
+  than one 16-bit constant. Signed values that must be shifted (CORDIC) go in offset binary
+  (`X = x + 2^30`, `asr(x,i) = (X >> i) - (2^30 >> i)`), every sum ordered add-then-subtract.
+  Sign of a signed value without a relational block or a sign-bit test: `|x| - x ~= 0`
+  (Abs + Sum + Data Type Conversion to boolean). Integer division: Product `*/` on u32 with
+  `RndMeth = 'Floor'` gives a plain `/` (no helper); force the divisor >= 1 with a MinMax.
+  Avoid the Sine / Trigonometric Function / n-D Lookup Table blocks: under this config
+  their code uses `asr_s32/asr_s64` and 64-bit types. Check every new block with a grep of
+  the generated code for `math.h|real_T|double|float|asr_|int64`.
+- lib_math MATLAB Function blocks with a per-instance method (`Method` popup: 12 steps + 1 multiply
+  / 20 steps): the mask init sets `NSTEPS`/`KQ` (`uint32`) and the function takes them as
+  non-tunable `Parameter` data (`dd.Scope = 'Parameter'; dd.Tunable = false`), so the loop bound
+  is a constant and `KQ = 0` folds the multiply away. Never branch on something that is constant
+  for a block (`isa`, a mask flag) inside the function: hisl_0101 flags the dead branch. Library
+  blocks that link to other blocks of the same library (`Asin` -> `SqrtLut`, `Atan2Lut`):
+  `save_system` the library before `add_block` ("must be saved before creating new library links").
+- Results with a wide range come in two forms: mantissa/exponent (`m` Q15 + `e`) and a clamped
+  `U32` word (`RsqrtLutU32`, `Exp2U32`, `ExpU32`); keep both when adding such a function.
+- One block for u16 and u32 inputs: a Data Type Conversion (Stored Integer) to `fixdt(0,WL,0)`
+  with `WL` from the mask init resolves to plain `uint16`/`uint32`, and a MATLAB Function with
+  an inherited input can branch on `isa(x,'uint16')` at compile time (constant loop bound per
+  type, no self-modifiable mask). `add_masked_block` popups are not evaluated: `str2double`.
+- sqrt-style normalisation: shift by an even amount (`xn = x << 2h`) so the root is exact
+  after `>> h`; variable shifts via Shift Arithmetic with `BitShiftNumberSource = 'Input port'`
+  generate a plain unsigned `<<` / `>>`. An exact-rounding correction of a table result
+  compares `x` with `y^2 +- y` through MinMax + Sum + boolean DTC (no relational block).
+- Sum of unsigned fixed-point inputs: set `AccumDataTypeStr` to an unsigned 32-bit type,
+  else u16 operands are promoted to `int` and the subtraction is signed. Product with
+  `RndMeth = 'Nearest'` on binary-point types is fine (`(x >> s) + carry bit`); the
+  `Simplest` rule above is for decimal slopes.
+- MATLAB Function code: `bitsra(x, n)` on uint32 gives a plain `>>` (`bitshift` with a
+  negative variable gives a branch with a signed negation); give the shift count an
+  unsigned type (`uint32(14)`), a double literal is a signed operand for hisl_0019. hisl_0019
+  still flags the CORDIC loops (`bitsra(x, it)`, all uint32; code is a plain unsigned `>>`):
+  a checker false positive, reported, not fixable by renaming or retyping. The same false positive hits
+  the exp2/exp cores (`exp2_q30`, `to_u32`): bisecting shows the hits move when one shift is
+  removed and include `bitsra(uint32(4294967295), s)`; explicit input types do not help. The
+  log2 normalisation (`xn = xn * uint32(2^k)` instead of `bitsll`) clears it for Log2/Ln. Model Advisor
+  Design Verifier checks (hisl_0003/0028/0067/0101) need an atomic subsystem in the harness;
+  hisl_0073 ends "Incomplete" (it cannot resolve dictionary types). Never
+  name a function file like a model that may be loaded (`ma_x.m` vs model `ma_x`): the
+  loaded model shadows it.
+- Root inport of a scaled type (`AngScal0p0001_s16`): the external input must be `fi`
+  data of that type (`fi(0, numerictype(1,16,1e-4,0))`, set `.int`), not int16.
 - Never call `Simulink.fileGenControl('reset')`: it drops the project's
   `work/cache` + `work/codegen` folders for the session and builds land in the
   current folder. Restore with

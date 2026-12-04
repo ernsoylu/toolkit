@@ -20,7 +20,7 @@ tests/
   toolkit_test.sldd         references toolkit.sldd (used by both test models)
   toolkit_test.slx          arithmetic examples, MIL + SIL harnesses
   toolkit_types_test.slx    every distinct scaling x {add, sub, mul, div, mulx, neg, abs} + externs
-  toolkit_test.mldatx       Simulink Test file (suites Arithmetic, DataTypes, Library, Timers)
+  toolkit_test.mldatx       Simulink Test file (suites Arithmetic, DataTypes, Library, Timers, Bits, Math)
   *.mat                     test inputs, baseline, oracle
   build_types_test.m        regenerates toolkit_types_test + input + oracle
   types_test_oracle.m       exact integer reference ("oracle"), same-type arithmetic
@@ -33,6 +33,8 @@ tests/
   timer_oracle.m            independent reference of every timer mode
   bits_test.slx             lib_bits / lib_can blocks in many configurations, MIL + SIL harnesses
   build_bits_test.m         regenerates bits_test + input + baseline (bit-by-bit oracle) + "Bits" suite
+  math_test.slx             lib_math blocks over 2^16 inputs each, MIL + SIL harnesses
+  build_math_test.m         regenerates math_test + input + baseline (integer oracle) + "Math" suite
   types_test_key.m          scaling identity (signedness, word length, slope, bias)
 script/
   add_type_family.m         creates a type family in datatypes.sldd
@@ -40,6 +42,7 @@ script/
   build_lib_timers.m        recreates lib_timers + lib_timers_core
   build_lib_bits.m          recreates lib_bits + its entry in lib.slx
   build_lib_can.m           recreates lib_can + its entry in lib.slx
+  build_lib_math.m          recreates lib_math + its entry in lib.slx
   add_masked_block.m        masked library block helper (build_lib_bits / build_lib_can)
 lib/
   lib.slx                   top block library (Library Browser: "toolkit"), opens:
@@ -48,6 +51,7 @@ lib/
   lib_timers_core.slx         TimerChart Stateflow charts (one per mode set)
   lib_bits.slx                bits: pack/unpack, join/split, write, byte swap, sticky flags, fields, rotate, popcount, parity, find first set
   lib_can.slx                 CAN: CanSignalUnpack/Pack (DBC layout), Crc8, Crc16, AliveCounter, AliveCheck
+  lib_math.slx                integer math without libm: sin/cos/tan, atan2, asin/acos, angle <-> phase, sqrt, 1/sqrt, log2/ln, exp2/exp
   crc_table.m                 CRC lookup table for Crc8 / Crc16
   timer_mask_init.m         shared mask initialization of the timer blocks
   bits_mask_init.m          shared mask initialization of the bits blocks (builds the ports)
@@ -195,7 +199,8 @@ way; everything else is bit-exact.
 
 Drag blocks from the Library Browser entry **toolkit** (links stay updated). `lib.slx`
 only holds the sub-libraries **Logic** (`lib_logic.slx`), **Timers**
-(`lib_timers.slx`), **Bits** (`lib_bits.slx`) and **CAN** (`lib_can.slx`); its forwarding table redirects old `lib/RisingEdge` ... links to
+(`lib_timers.slx`), **Bits** (`lib_bits.slx`), **CAN** (`lib_can.slx`) and **Math**
+(`lib_math.slx`); its forwarding table redirects old `lib/RisingEdge` ... links to
 `lib_logic`.
 
 Blocks follow MAB: inports left / outports right, orthogonal named lines (lines from
@@ -364,6 +369,166 @@ their own library):
   (resynchronises to the new counter). Debouncing the status over several messages is up to
   the user (a later E2E state machine).
 
+### Math (`lib_math.slx`)
+
+Integer math for targets without (or not wanting) `math.h`: no floating point, no library
+calls, unsigned 32-bit arithmetic only (no signed shifts, no 64-bit types). Recreated by
+`script/build_lib_math.m`.
+
+| Block | Ports | Function |
+|-------|-------|----------|
+| `SinCosLut` | `phi` (IntScal_u16) -> `y_sin`, `y_cos` (NumScal0p0001_s16) | quarter-wave table, 256 segments + linear interpolation |
+| `SinCosCordic` | `phi` (IntScal_u16) -> `y_sin`, `y_cos` (NumScal0p0001_s16) | 18-iteration rotation CORDIC, shift and add only |
+| `AngleToPhase` | `x_rad` (AngScal0p0001_s16) -> `phi` (IntScal_u16) | `phi = round(x * 2^16 / (2*pi)) mod 2^16` |
+| `PhaseToAngle` | `phi` (IntScal_u16) -> `y_rad` (AngScal0p0001_s16) | angle in [-pi, pi): `phi >= 2^15` is negative |
+| `Atan2Lut` | `y`, `x` (same 16-bit signed type, any scaling) -> `phi` (IntScal_u16) | one u32 division + first-octant atan table (128 segments) |
+| `Atan2Cordic` | `y`, `x` -> `phi` | 16-iteration vectoring CORDIC, no multiplication or division |
+| `SqrtBit` | `x` (unsigned, 16 or 32 bits: mask) -> `y` (IntScal_u16) | `round(sqrt(x))`, digit by digit, 8 / 16 steps, no multiplication |
+| `SqrtLut` | `x` (unsigned, up to 32 bits) -> `y` (IntScal_u16) | `round(sqrt(x))`, normalisation + 192-segment table + one correction step |
+| `RsqrtLut` | `x` (unsigned, up to 32 bits) -> `m` (IntScal_u16), `e` (IntScal_u8) | `1/sqrt(x) = m * 2^(-15 - e)`, normalisation + 384-segment table |
+| `RsqrtLutU32` | `x` (unsigned, up to 32 bits) -> `y` (IntScal_u32) | `1/sqrt(x) = y / 2^31` (Q31), same core, `y = m << (16 - e)` |
+| `Log2` | `x` (unsigned, up to 32 bits) -> `y` (IntScal_u32) | `round(log2(x) * 2^16)` (Q16), shift-add; `x = 0` -> 0 |
+| `Ln` | `x` (unsigned, up to 32 bits; mask `InputStep`) -> `y` (NumScal0p0001_s32) | `ln(x * InputStep)`, `Log2` core + constant multiply; `x = 0` -> int32 min |
+| `Exp2` | `u` (IntScal_s32, Q16) -> `m` (IntScal_u16), `e` (IntScal_s16) | `2^u = m * 2^(e - 15)`, shift-add |
+| `Exp2U32` | `u` (IntScal_s32, Q16) -> `y` (IntScal_u32) | `round(2^u * 2^16)` (Q16), clamped to `2^32 - 1` |
+| `Exp` | `x` (NumScal0p0001_s32) -> `m` (IntScal_u16), `e` (IntScal_s16) | `e^x = m * 2^(e - 15)` via `2^(x log2 e)` |
+| `ExpU32` | `x` (NumScal0p0001_s32) -> `y` (NumScal0p0001_u32) | `round(e^x * 1e4)`, clamped to 429496.7295 |
+| `Tan` | `phi` (IntScal_u16) -> `y_tan` (NumScal0p0001_s32) | `SinCosLut` front + one u32 division; +-90 deg -> +-max |
+| `Asin`, `Acos` | `x` (NumScal0p0001_s16) -> `y_rad` (AngScal0p0001_s16) | `atan2(x, sqrt(1 - x^2))` from linked `SqrtLut`, `Atan2Lut`, `PhaseToAngle` |
+
+- **Phase:** `phi` is a fraction of a turn, `2^16` = 2*pi. The quadrant is `phi >> 14`, the
+  angle in the quadrant `r = phi AND 0x3FFF`, and any phase sum wraps correctly with no
+  range reduction. Use `AngleToPhase` when the angle is in radians.
+- **sin/cos core:** unsigned Q15 magnitudes `|sin r|` and `|cos r|` (0 .. 32768).
+  `SinCosLut`: `i = z >> 6`, `f = z AND 63`, `m = T[i] + round((T[i+1] - T[i]) * f / 64)`
+  on `z = r` and `z = 2^14 - r`, table `T` = 257 x u16 (+1 copy of the last entry: 516 bytes).
+  `SinCosCordic`: x, y and the angle residual in offset binary (`X = x + 2^30`), so the
+  arithmetic shift of a signed value is `(X >> i) - (2^30 >> i)`: exact, unsigned only; a
+  MATLAB Function with a constant 18-iteration loop, 72-byte angle table.
+- **Sign and output:** the quadrant picks `sin = (q odd ? |cos r| : |sin r|)` and
+  `cos = (q odd ? |sin r| : |cos r|)`; the magnitude is rounded to 1e-4 (`(m*625 + 1024) >> 11`)
+  and the sign applied last, so `sin(-x) = -sin(x)` exactly. Outputs at 0, 90, 180, 270 deg
+  are exact (0 / +-10000).
+- **atan2:** `num = min(|x|, |y|)`, `den = max(|x|, |y|)` fold the vector into the first
+  octant; the core gives `a = atan(num / den)`; then `a -> 2^14 - a` when `|y| > |x|`,
+  `-> 2^15 - a` when `x < 0`, rounding, and `-> 2^16 - a` when `y < 0`, so
+  `atan2(-y, x) = -atan2(y, x)` exactly. `atan2(0, 0) = 0`. Only the ratio matters, so the
+  inputs may be any 16-bit signed type (both the same; the stored integers are used). Sign
+  tests use `|x| - x ~= 0` (no relational block, no sign bit of a signed value).
+  `Atan2Lut`: `t = round(num * 2^16 / den)` with `den >= 1` (plain `/` on u32, no helper),
+  `i = t >> 9`, `f = t AND 511`, table of atan in quarter phase steps (129 x u16 + 1 = 260 B).
+  `Atan2Cordic`: `x = den << 13`, `y = num << 13` rotated to `y = 0`, y and the angle in
+  offset binary; 16 iterations, 64-byte table. 32-bit inputs are not supported (they would
+  need a normalisation shift first).
+- **PhaseToAngle:** magnitude `m = phi` or `2^16 - phi`, `y = m - ((m * 43266 + 529996) >> 20)`
+  (the factor 2*pi / 2^16 / 1e-4 = 0.9587380 split as 1 - 43266 / 2^20), sign applied last.
+- **AngleToPhase:** `u = x + 32768` (stored integers), `phi = (u + ((u * 45128 + 1296272) >> 20)
+  + 31357) AND 0xFFFF`. The factor 2^16 / (2*pi) * 1e-4 = 1.0430378 is split into
+  1 + 45128 / 2^20 so a 32-bit product keeps 20 fraction bits (one multiply by 34178 / 2^15
+  is 1.03 LSB off).
+- **sqrt input/output types:** the stored integer of `x` is used, so a decimal type works when
+  the output step is the square root of the input step: `NumScal0p0001_u32` in ->
+  `NumScal0p01_u16` out (Data Type Conversion "Stored Integer" on `y`). Signed inputs are not
+  supported (a negative value is an overflow error in simulation). `round(sqrt(x))` above
+  65535 (`x >= 4294901761`) is clamped to 65535.
+- **SqrtBit:** restoring digit-by-digit method on u32: `t = root + bit`, `root >>= 1`, if
+  `rem >= t`: `rem -= t`, `root += bit`; `bit` = 4^15 .. 1 (16 steps) or 4^7 .. 1 with
+  `InputBits = 16` (8 steps, the input goes through a `fixdt(0,16,0)` stored-integer
+  conversion: a value above 65535 is an overflow error in simulation). Rounding: `+1` when
+  `rem > root` (`x > root^2 + root`). Exact, MATLAB Function with a constant loop bound.
+- **Normalisation (SqrtLut, RsqrtLut):** `x1 = max(x, 1)`, then 4 stages (16, 8, 4, 2 bits): if
+  the top bits are 0, shift left and add to `h`, so `xn = x1 << 2h` is in `[2^30, 2^32)`,
+  `h = 0 .. 15` (an even shift keeps `sqrt` exact: `sqrt(x) = sqrt(xn) >> h`).
+- **SqrtLut:** `v = sqrt(xn / 2^32)` (Q16) from 193 x u16 points (386 B), `i = (xn >> 24) - 64`,
+  `f = (xn >> 8) AND 0xFFFF`; `y0 = (v + 2^h / 2) >> h` (variable unsigned shifts), then
+  `y = y0 + (x > y0^2 + y0) - (y0 > 0 and x <= y0^2 - y0)`: within 1.47 LSB before, exact
+  after the correction (2 extra multiplications).
+- **RsqrtLut:** `r - 1 = 1/sqrt(xn / 2^32) - 1` (Q16) from 385 x u16 points (770 B),
+  `i = (xn >> 23) - 128`, `f = (xn >> 7) AND 0xFFFF`; `m = 32768 + round((r - 1) * 2^15)`,
+  `e = 16 - h`; `m = 65536` (powers of 4) becomes `32768` with `e - 1`, so 1, 4, 16 ... are
+  exact. For an input type with step `s`, `1/sqrt(real x) = m * 2^(-15 - e) / sqrt(s)`.
+  `x = 0` saturates to `m = 65535, e = 0` (about 2.0, larger than any other result, which is
+  at most 1.0). Use: `v / |v|` = `(v * m) >> (15 + e)` with a u32 product.
+  `RsqrtLutU32` returns the same value as one Q31 word, `y = m << (16 - e)` (`x = 0`: `65535 << 16`).
+- **Two output forms (1/sqrt, exp2, exp):** mantissa/exponent (`m`, `e`) keeps the relative
+  precision over the whole range; the `U32` variant gives one fixed-point word, clamped to
+  `2^32 - 1` above and rounding to 0 below, so it is only exact inside its range.
+- **Method mask (Log2, Ln, Exp2, Exp2U32, Exp, ExpU32):** `12 steps + 1 multiply` (default) or
+  `20 steps, no multiply`. Both use the table `A_k = round(log2(1 + 2^-k) * 2^24)`, k = 1..20
+  (80 B), in a MATLAB Function with a constant loop bound (non-tunable parameters `NSTEPS`, `KQ`).
+  The 12-step method corrects the residual with one multiplication (`KQ = 2^16 / ln2` for log,
+  `ln2 * 2^16` for exp); with `KQ = 0` the 20-step method needs none.
+- **Log2:** msb `p` by 5 compare/shift stages, mantissa `m` in `[1, 2)` (Q30); each step
+  `t = m + (m >> k)` is kept while `t < 2` and adds `A_k` to `s`, so `s = 1 - log2(m0)`;
+  `y = p * 2^16 + ((2^24 + 2^7 - s - residual) >> 8)`. The stored integer is used: for a type
+  with step `s`, add `log2(s) * 2^16`.
+- **Ln:** `L = Log2(x)`, `L = Lh * 2^16 + Ll`,
+  `y = (Lh * 14195654 + ((Ll * 55452) >> 8) + 1024) >> 11 + round(ln(InputStep) * 1e4)`
+  (ln2 * 1e4 split into Q11 integer and fraction parts, u32 only).
+- **Exp2:** `u = I * 2^16 + F`; negative `u` uses `2^(-I - 1) * 2^(1 - F / 2^16)` (no signed
+  shift); `r = F << 8` (Q24), `m = 2^30`: each step with `r >= A_k` does `r -= A_k`,
+  `m += m >> k`. Mantissa rounded to Q15 (`65536` -> `32768`, `e + 1`), `e` saturated to int16.
+  `Exp2U32`: `y = round(m * 2^(e - 14))` with a variable shift, clamped.
+- **Exp / ExpU32:** `u = |x| * log2(e) * 2^16 / 1e4` with the constant 9.4548 split into
+  `9 + 29807 / 2^16 + KR / 2^32` (u32 partial products, `|x|` clamped to 44000), then the
+  Exp2 core. `ExpU32` scales by `1e4 / 2^16 = 625 / 2^12` before the clamp.
+- **Tan:** the `SinCosLut` front (Q15 `|sin r|`, `|cos r|`), `num`/`den` swapped for odd
+  quadrants, `t = (num * 1e4 + den / 2) / den` (one u32 division, `den >= 1` by MinMax), sign
+  negative for odd quadrants; `den = 0` (exactly +-90 deg) gives `+-214748.3647`. The error grows
+  as `1 + tan^2` (table error divided by the smaller of sin and cos).
+- **Asin / Acos:** `xc` clamped to `[-1, 1]`, `c3 = SqrtLut(9 * (1e8 - xc^2))`
+  (= `3 * sqrt(1 - x^2) * 1e4`, the factor 3 keeps `Atan2Lut` precise), `Atan2Lut(3 xc, c3)`,
+  `PhaseToAngle`. Acos = `pi/2 - asin`. These blocks link to the library blocks above, so the
+  library is saved before they are built.
+
+**Accuracy** (against double `sin`/`cos`/`tan`/`atan2`/`asin`/`acos`/`sqrt`/`log2`/`log`/`exp`, checked by `build_math_test`):
+
+| Block | Max error, core (Q15 LSB) | Max error, output | Cost per call (sin + cos) |
+|-------|---------------------------|-------------------|---------------------------|
+| `SinCosLut` | 1.00 | 0.77e-4 | 2 mul, 4 table reads, 516 B table |
+| `SinCosCordic` | 0.73 | 0.70e-4 | 0 mul, 18 iterations x (3 shifts, 6 add/sub), 72 B table |
+| `AngleToPhase` | - | 0.53 phase LSB (5.1e-5 rad) | 1 mul |
+| `AngleToPhase` -> `SinCosLut` | - | 1.22e-4 | the 16-bit phase step (9.6e-5 rad) dominates |
+| `PhaseToAngle` | - | 0.505e-4 rad | 1 mul |
+| `Atan2Lut` | - | 0.84 phase LSB (8.0e-5 rad) | 1 u32 division, 1 mul, 260 B table |
+| `Atan2Cordic` | - | 1.00 phase LSB (9.6e-5 rad) | 0 mul / div, 16 iterations x (3 shifts, 4 add/sub), 64 B table |
+| `SqrtBit` | - | 0.50 LSB (exact rounding) | 0 mul, 16 (8) iterations x (2 add/sub, 1 compare, 2 shifts) |
+| `SqrtLut` | - | 0.50 LSB (exact rounding) | 4 normalisation stages, 3 mul, 2 variable shifts, 386 B table |
+| `RsqrtLut` | - | 1.28 mantissa LSB (3.0e-5 relative) | 4 normalisation stages, 1 mul, 770 B table |
+| `Log2` 12 / 20 steps | - | 0.51 / 0.59 Q16 LSB | 5 stages + 12 steps + 1 mul / 20 steps, 80 B table |
+| `Ln` | - | 0.58 LSB (step 1, 20 steps), 0.97 LSB (step 1e-4, 12 steps) | `Log2` + 2 mul |
+| `Exp2` (12 steps) | - | 0.51 mantissa LSB (Q15) | 12 steps + 2 mul, 80 B table |
+| `Exp2U32` (20 steps) | - | 0.50 LSB + 8e-6 relative | 20 steps + variable shift |
+| `Exp` (20 steps) | - | 0.86 mantissa LSB (Q15) | 4 mul (x log2 e) + `Exp2` core |
+| `ExpU32` (12 steps) | - | 0.50 LSB + 1.2e-5 relative | 4 + 2 + 2 mul, variable shift |
+| `Tan` | - | 0.6 LSB + 3e-5 * (1 + tan^2) | `SinCosLut` core + 1 u32 division |
+| `Asin` / `Acos` | - | 1.25e-4 / 1.29e-4 rad | `SqrtLut` + `Atan2Lut` + `PhaseToAngle` + 2 mul |
+
+(atan2: over 65536 test pairs = edge cases, all pairs in -64..64 and random pairs; the
+investigation swept 1.08 million pairs with the same maxima. A correctly rounded phase
+would be 0.5 LSB. sqrt / 1/sqrt: all 2^16 values for the 16-bit `SqrtBit`, 65536 u32 values
+(edges, powers of 2 and 4 +- 1, squares and the rounding boundaries `k^2 +- k`, random) in the
+test; the investigation swept 1.375 million inputs with the same maxima.)
+
+Plus one `* 625` per output for the 1e-4 rounding. Choose `SinCosLut` with a hardware
+multiplier, `SinCosCordic` without one; likewise `Atan2Lut` with a hardware divider
+(Cortex-M3/M4), `Atan2Cordic` without (Cortex-M0, 8/16-bit) (the CORDIC's variable shifts are slow on cores
+without a barrel shifter). Not used: the Simulink `Sine` / `Trigonometric Function` blocks
+(their code uses `asr_s32`/`asr_s64` and 64-bit types under this configuration, up to
+19 LSB error with `Lookup`), the n-D Lookup Table block (`asr_s64` helper) and a degree-7
+minimax polynomial (8-byte ROM but 10 multiplications and 1.36 LSB); for atan2 a degree-9
+polynomial after the division (0.95 LSB, 6 multiplications) and the 64-segment table (0.97 LSB).
+sqrt: `SqrtLut` with a hardware multiplier (no loop), `SqrtBit` without one (no multiply, no
+ROM); `RsqrtLut` for both (one 16 x 16 multiply). Not used: Newton-Raphson with a 48-entry seed
+table (2 iterations, 6 multiplications: 2.76 LSB for 1/sqrt, 1.72 LSB for sqrt before the
+correction), the 192-segment 1/sqrt table (1.91 LSB, 386 B) and a 768-segment one (1.03 LSB,
+1.5 kB, over a 1 kB budget).
+log2/exp2: shift-add with the default 12 steps + 1 multiply (within 0.52 LSB, near correct
+rounding) when a multiplier is present, 20 steps without one (0.61 LSB). Not used: a 256-segment
+log2 table (1.03 LSB, 514 B), the exp2 table (1.46 LSB, clamped last entry) and its chord form
+(1.04 LSB), degree 5-7 polynomials (>= 2.06 LSB, 5-7 mul), log2 by repeated squaring (3.14 LSB,
+16 mul) and 16-step shift-add (1.95 / 2.47 LSB).
+
 ## Code generation settings
 
 `ert.tlc`, ARM Cortex-M (`long long` enabled, portable word sizes for SIL),
@@ -388,7 +553,7 @@ The master copy is the `toolkit_test` configuration; every test model copies it 
 is built. One deliberate exception: `toolkit_test` and `toolkit_types_test` keep
 `IntegerOverflowMsg` and `IntegerSaturationMsg` at `warning`, because their divide-by-zero
 and saturating-arithmetic cases overflow and saturate on purpose. The library test models
-(`lib_test`, `timers_test`, `bits_test`) set both back to `error`, so every library block is
+(`lib_test`, `timers_test`, `bits_test`, `math_test`) set both back to `error`, so every library block is
 simulated with overflow and saturation as errors. Production models
 should use `error`.
 
@@ -411,6 +576,8 @@ results = runtests('tests/toolkit_test.mldatx')
 | Timers | `Timers_SIL` | generated code vs the same baseline |
 | Bits | `Bits_MIL` | `bits_test` (57 instances: pack/unpack/join/split in every word length and format with N = 20 and 1, BitWrite, ByteSwap 16/32, StickyFlags, Rotate left/right 8/16/32 by 0 / 3 / 5 / 31, PopCount / Parity / FindFirstSet in every word length, field extract/insert unsigned / signed / 32-bit signed / scaled output, CAN unpack/pack Intel and Motorola, unsigned / signed / 32-bit, Crc8 J1850 / 8H2F / custom start value, Crc16 default / custom, AliveCounter CounterMax 14 / 255, AliveCheck MaxDelta 3 / 1 on a counter stream with gaps, repeats, jumps and out-of-range values; pack -> unpack round trip; inputs 0, max, walking 1/0, alternating, random) vs a bit-by-bit integer oracle, zero tolerance |
 | Bits | `Bits_SIL` | generated code vs the same baseline |
+| Math | `Math_MIL` | `math_test` (`SinCosLut`, `SinCosCordic`, `PhaseToAngle` on all 65536 phases, `AngleToPhase` on all 65536 angles, `Atan2Lut` / `Atan2Cordic` on 65536 pairs of `NumScal0p01_s16`: edge cases, every pair in -64..64, random; `SqrtBit` 16-bit on all 65536 values, `SqrtBit` 32-bit / `SqrtLut` / `RsqrtLut` / `RsqrtLutU32` / `Log2` / `Ln` (both methods) on 65536 u32 values: edges, squares and rounding boundaries, random; `Exp2` / `Exp2U32` on edges, every 4th fraction in [-1, 1), clamp boundaries, random; `Exp` / `ExpU32` on edges, the clamps, +-30 dense, full range; `Tan` on all phases; `Asin` / `Acos` on all 65536 `NumScal0p0001_s16` values) vs an int64 oracle (CORDICs with signed values and floor division, table interpolation, exact 1e-4 rounding, integer square root by search, shift-add log/exp with floor division), zero tolerance; the builder also checks the accuracy table above |
+| Math | `Math_SIL` | generated code vs the same baseline |
 
 Inputs run at 0.01 s for 2.55 s (DataTypes: 256 samples per distinct scaling, edge values
 min/max/0/+-1 step/+-1.0 crossed, plus random values).
@@ -426,6 +593,8 @@ run('tests/build_timers_test.m')  % ... then its test
 run('script/build_lib_bits.m')    % after changing a bits block
 run('script/build_lib_can.m')     % after changing a CAN block
 run('tests/build_bits_test.m')    % ... then the bits + CAN test
+run('script/build_lib_math.m')    % after changing a math block
+run('tests/build_math_test.m')    % ... then its test
 ```
 
 ## Known gaps
