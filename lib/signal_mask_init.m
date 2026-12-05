@@ -33,7 +33,7 @@ switch kind
         t = typ(p.T, blk);
         lo = si(p.Lo, t, 'Lo', blk); hi = si(p.Hi, t, 'Hi', blk); si(p.Subst, t, 'Subst', blk);
         chk(lo <= hi, blk, 'Lo must be <= Hi.');
-        settype(blk, {'u', 'subst'}, t.name);
+        settype(blk, {'u', 'subst', 'below_c', 'above_c'}, t.name);
     case 'GradientCheck'
         t = typ(p.T, blk); ts = rate(p.TaskRate, blk);
         chk(isscalar(p.MaxRate) && p.MaxRate >= 0, blk, 'MaxRate must be a scalar >= 0.');
@@ -59,7 +59,7 @@ switch kind
     case 'Hysteresis'                                         % lib_logic: thresholds exact in T
         t = typ(p.T, blk);
         chk(si(p.Off, t, 'Off', blk) <= si(p.On, t, 'On', blk), blk, 'Off must be <= On.');
-        settype(blk, {'u'}, t.name);
+        settype(blk, {'u', 'above_on_c', 'above_off_c'}, t.name);
     case 'LinearScale'
         t = typ(p.T, blk); ty = typ(p.Ty, blk);
         off = si(p.Offset, struct('s', t.s, 'lo', -65535, 'hi', 65535, 'name', t.name), 'Offset', blk);

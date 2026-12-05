@@ -36,7 +36,7 @@ prod_div(b, 'q_prev', [200 150 240 240]);
 sum32(b, 'x_next', [300 70 330 210], '++-');
 prod_div(b, 'y_si', [400 110 440 200]); outconv(b, [490 140 550 170]);
 put(b, 'simulink/Sinks/Out1', 'y', [610 148 640 162]);
-nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','x_next/2','u_si'); nl(b,'x_prev/1','x_next/1','x_prev');
+nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','x_next/1','u_si'); nl(b,'x_prev/1','x_next/2','x_prev');
 nl(b,'x_prev/1','q_prev/1',''); nl(b,'n/1','q_prev/2','N'); nl(b,'q_prev/1','x_next/3','q_prev');
 nl(b,'x_next/1','y_si/1','x'); nl(b,'n/1','y_si/2',''); nl(b,'y_si/1','y_type/1','y_si'); nl(b,'y_type/1','y/1','y');
 nl(b,'x_next/1','x_prev/1','');
@@ -58,7 +58,7 @@ sum32(b, 'y_next', [460 100 490 180], '++'); outconv(b, [540 125 600 155]);
 put(b, 'simulink/Sinks/Out1', 'y', [660 133 690 147]);
 nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','diff_u/1','u_si'); nl(b,'y_prev/1','diff_u/2','y_prev');
 nl(b,'diff_u/1','limit_rise/1','du'); nl(b,'rise/1','limit_rise/2','RISE'); nl(b,'limit_rise/1','limit_fall/1','step_up');
-nl(b,'fall/1','limit_fall/2','minus_FALL'); nl(b,'limit_fall/1','y_next/2','step_lim'); nl(b,'y_prev/1','y_next/1','');
+nl(b,'fall/1','limit_fall/2','minus_FALL'); nl(b,'limit_fall/1','y_next/1','step_lim'); nl(b,'y_prev/1','y_next/2','');
 nl(b,'y_next/1','y_type/1','y_si'); nl(b,'y_type/1','y/1','y'); nl(b,'y_next/1','y_prev/1','');
 note(b, 'u (type T)', get_param(b,'Description'), 'y (type T)');
 
@@ -72,11 +72,12 @@ put(b, 'simulink/Sources/In1', 'u', [20 73 50 87]); siconv(b, 'u_si', [90 65 150
 put(b, 'simulink/Discrete/Delay', 'u_old', [200 120 250 160], 'DelayLength','N', 'InitialCondition','ICSI', ...
     'SampleTime','-1', 'AttributesFormatString', sprintf('N = %%<DelayLength>, IC = %%<InitialCondition>'));
 udelay(b, 'S_prev', [200 190 240 220], 'SIC');
-sum32(b, 'S_next', [300 60 330 220], '++-'); cst(b, 'n', [300 240 350 260], 'N');
+% S_next inputs u, u_old, S_prev (feedback at the bottom: no crossing)
+sum32(b, 'S_next', [300 60 330 220], '+-+'); cst(b, 'n', [300 240 350 260], 'N');
 prod_div(b, 'avg', [400 120 440 210]); outconv(b, [490 150 550 180]);
 put(b, 'simulink/Sinks/Out1', 'y', [610 158 640 172]);
 nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','S_next/1','u_si'); nl(b,'u_si/1','u_old/1','');
-nl(b,'u_old/1','S_next/3','u_old'); nl(b,'S_prev/1','S_next/2','S_prev');
+nl(b,'u_old/1','S_next/2','u_old'); nl(b,'S_prev/1','S_next/3','S_prev');
 nl(b,'S_next/1','avg/1','S'); nl(b,'n/1','avg/2','N'); nl(b,'avg/1','y_type/1','y_si'); nl(b,'y_type/1','y/1','y');
 nl(b,'S_next/1','S_prev/1','');
 note(b, 'u (type T)', get_param(b,'Description'), 'y (type T)');
@@ -139,14 +140,17 @@ b = mk(L, 'RangeCheck', [X(1) 170], ['Range (plausibility) check: fault = (u < L
      {'Subst','edit','Substitute value while out of range','0',[]}], {}, ...
     sprintf(['port_label(''input'',1,''u''); port_label(''output'',1,''y''); port_label(''output'',2,''fault'');\n' ...
     'disp(sprintf(''%%g .. %%g'', Lo, Hi));']));
-put(b, 'simulink/Sources/In1', 'u', [20 113 50 127]);
-cmp(b, 'below', [120 40 180 70], '<', 'Lo'); cmp(b, 'above', [120 90 180 120], '>', 'Hi');
+put(b, 'simulink/Sources/In1', 'u', [20 83 50 97]);
+% below: Lo > u (constant on top, u between the comparisons)
+cmp(b, 'below', [120 40 180 70], '>', 'Lo', 'IntScal_s16', true);
+cmp(b, 'above', [120 110 180 140], '>', 'Hi', 'IntScal_s16');
 addop(b, 'out_of_range', [240 45 270 115], 'OR');
-put(b, 'simulink/Sources/Constant', 'subst', [240 150 300 170], 'Value','Subst', 'OutDataTypeStr','IntScal_s16');
-put(b, 'simulink/Signal Routing/Switch', 'select', [360 60 410 220], 'Criteria','u2 ~= 0', 'AttributesFormatString', sw_fmt());
-put(b, 'simulink/Sinks/Out1', 'y', [480 133 510 147]);
+% subst above the fault line, select/2 level with the OR output: no crossing
+put(b, 'simulink/Sources/Constant', 'subst', [240 -30 300 -10], 'Value','Subst', 'OutDataTypeStr','IntScal_s16');
+put(b, 'simulink/Signal Routing/Switch', 'select', [360 0 410 160], 'Criteria','u2 ~= 0', 'AttributesFormatString', sw_fmt());
+put(b, 'simulink/Sinks/Out1', 'y', [480 73 510 87]);
 put(b, 'simulink/Sinks/Out1', 'fault', [480 253 510 267], 'Port','2');
-nl(b,'u/1','below/1','u'); nl(b,'u/1','above/1',''); nl(b,'u/1','select/3','');
+nl(b,'u/1','below/2','u'); nl(b,'u/1','above/1',''); nl(b,'u/1','select/3','');
 nl(b,'below/1','out_of_range/1','below'); nl(b,'above/1','out_of_range/2','above');
 nl(b,'subst/1','select/1','subst'); nl(b,'out_of_range/1','select/2','fault'); nl(b,'out_of_range/1','fault/1','');
 nl(b,'select/1','y/1','y');
@@ -160,8 +164,8 @@ b = mk(L, 'GradientCheck', [X(2) 170], ['Gradient (jump) check: fault = |u - u(k
 put(b, 'simulink/Sources/In1', 'u', [20 73 50 87], 'SampleTime','TaskRate'); siconv(b, 'u_si', [90 65 150 95]);
 udelay(b, 'u_prev', [200 110 240 140], '0', 'TaskRate');
 sum32(b, 'diff_u', [290 55 320 135], '+-');
-put(b, 'simulink/Math Operations/Abs', 'abs_delta', [360 80 390 110], 'OutDataTypeStr','IntScal_s32', 'SaturateOnIntegerOverflow','off');
-cmp(b, 'too_steep', [430 80 490 110], '>', 'MAXD');
+put(b, 'simulink/Math Operations/Abs', 'abs_delta', [360 80 390 110], 'OutDataTypeStr','Inherit: Same as input', 'SaturateOnIntegerOverflow','on');
+cmp(b, 'too_steep', [430 80 490 110], '>', 'MAXD', 'IntScal_s32');
 put(b, 'simulink/Sources/Constant', 'one', [290 180 320 200], 'Value','true', 'OutDataTypeStr','boolean');
 udelay(b, 'started', [360 175 400 205], '0', 'TaskRate');
 addop(b, 'fault_and', [540 85 570 195], 'AND');
@@ -213,6 +217,8 @@ nl(b,'A_prev/1','int_core/3','A_prev'); nl(b,'int_core/1','y_type/1',''); nl(b,'
 nl(b,'y_type/1','y/1','y');
 note(b, 'u (type T), R (boolean)', get_param(b,'Description'), 'y (type Ty)');
 
+mab_attributes(L, strcat([L '/'], {'LowPassPT1','RateLimiter','MovingAverage','Lookup1D','Lookup2D','LinearScale','RangeCheck','GradientCheck','PI','LimitedIntegrator'}), [2.0 2.0], ...   % MAB layout (jc_0903) + block settings
+    {'RangeCheck','u/1','select/3'; 'RangeCheck','u/1','above/1'; 'RangeCheck','out_of_range/1','fault/1'; 'RateLimiter','y_prev/1','y_next/2'});
 set_param(L,'Lock','on'); save_system(L, f); addFile(proj, f);
 
 % ---- "Signal" entry in lib.slx (opens lib_signal)
@@ -243,24 +249,24 @@ end
 function siconv(b, name, pos)
 % input -> its stored integer as int32
 put(b, 'simulink/Signal Attributes/Data Type Conversion', name, pos, 'OutDataTypeStr','IntScal_s32', ...
-    'ConvertRealWorld','Stored Integer (SI)', 'SaturateOnIntegerOverflow','off');
+    'ConvertRealWorld','Stored Integer (SI)', 'SaturateOnIntegerOverflow','on');
 end
 
 function outconv(b, pos)
 % int32 stored integer -> output type (set by the mask init); the value is in range by construction
 put(b, 'simulink/Signal Attributes/Data Type Conversion', 'y_type', pos, 'OutDataTypeStr','IntScal_s16', ...
-    'ConvertRealWorld','Stored Integer (SI)', 'SaturateOnIntegerOverflow','off');
+    'ConvertRealWorld','Stored Integer (SI)', 'SaturateOnIntegerOverflow','on');
 end
 
 function sum32(b, name, pos, signs)
 put(b, 'simulink/Math Operations/Sum', name, pos, 'Inputs',signs, 'IconShape','rectangular', ...
-    'OutDataTypeStr','IntScal_s32', 'AccumDataTypeStr','IntScal_s32', 'SaturateOnIntegerOverflow','off');
+    'OutDataTypeStr','Inherit: Same as first input', 'AccumDataTypeStr','IntScal_s32', 'SaturateOnIntegerOverflow','on');
 end
 
 function prod_div(b, name, pos)
 % int32 division rounded toward zero (C '/')
-put(b, 'simulink/Math Operations/Product', name, pos, 'Inputs','*/', 'OutDataTypeStr','IntScal_s32', ...
-    'RndMeth','Zero', 'SaturateOnIntegerOverflow','off');
+put(b, 'simulink/Math Operations/Product', name, pos, 'Inputs','*/', 'OutDataTypeStr','Inherit: Same as first input', ...
+    'RndMeth','Simplest', 'SaturateOnIntegerOverflow','on');
 end
 
 function cst(b, name, pos, v)
@@ -271,8 +277,18 @@ function mm(b, name, pos, fn)
 put(b, 'simulink/Math Operations/MinMax', name, pos, 'Function',fn, 'Inputs','2');
 end
 
-function cmp(b, name, pos, op, c)
-put(b, 'simulink/Logic and Bit Operations/Compare To Constant', name, pos, 'relop',op, 'const',c, 'OutDataTypeStr','boolean');
+function cmp(b, name, pos, op, c, t, cfirst)
+% u <op> c: Relational Operator (logical output, inherited: jc_0651) with a Constant c of type t
+% below-left on port 2; cfirst: c <op> u, the constant above-left on port 1 (u then goes to port 2)
+put(b, 'simulink/Logic and Bit Operations/Relational Operator', name, pos, 'Operator',op, ...
+    'OutDataTypeStr','Inherit: Logical (see Configuration Parameters: Optimization)');
+if nargin > 6 && cfirst
+    put(b, 'simulink/Sources/Constant', [name '_c'], [pos(1)-70 pos(2)-28 pos(1)-20 pos(2)-8], 'Value',c, 'OutDataTypeStr',t);
+    add_line(b, [name '_c/1'], [name '/1'], 'autorouting','on');
+else
+    put(b, 'simulink/Sources/Constant', [name '_c'], [pos(1)-70 pos(4)+8 pos(1)-20 pos(4)+28], 'Value',c, 'OutDataTypeStr',t);
+    add_line(b, [name '_c/1'], [name '/2'], 'autorouting','on');
+end
 end
 
 function addop(b, name, pos, op)

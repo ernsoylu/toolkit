@@ -55,6 +55,20 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   share the engine `lib/field_mask_init.m`; masked blocks via `script/add_masked_block.m`. Masked subsystems, mask
   `Description` with the equation. Add each new block to its test (`build_lib_test.m` /
   `build_timers_test.m` + `timer_oracle.m`) with an independent MATLAB oracle, rerun it.
+- Sum blocks (addition and subtraction) always `IconShape = 'rectangular'` (square), never round.
+- Logical Operator: `AllPortsSameDT = 'on'`; Relational Operator: `InputSameDT = 'on'` (inputs of the
+  same type; `script/mab_attributes.m` sets both in the lib_logic / lib_signal builders).
+- Data Type Conversion and every block with a type conversion (Sum, Product, MinMax, Abs, Switch ...):
+  `SaturateOnIntegerOverflow = 'on'` (lib_logic / lib_signal, via `mab_attributes`). Not in lib_math /
+  lib_bits / lib_can, which rely on wrap-around (phase, CRC, bit packing); MATLAB Function blocks stay
+  `SaturateOnIntegerOverflow = false`.
+- Rounding method `Simplest` on every block that has one (lib_logic / lib_signal via `mab_attributes`;
+  a signed int32 `/` stays C division toward zero). Lines that run backwards (feedback) become local
+  Goto / From pairs instead of loops drawn across the diagram (`mab_attributes` spread step). A
+  crossing that layout cannot avoid: add a row `{block, 'src/port', 'dst/port'}` to the builder's
+  forced Goto/From list (`gt` in build_lib_logic, the 4th argument in build_lib_signal); prefer
+  first swapping commutative inputs (AND, OR, min, `++` Sum) or aligning ports so lines run straight.
+  Check the layout with Model Advisor jc_0903 / db_0032 / db_0042 on a copy with links broken.
 - MAB layout for block contents: inports left / outports right, lines with
   `'autorouting','on'`; lines from an Inport or subsystem/chart output get
   `ShowPropagatedSignals` (no own name), other lines a name; descriptive block names

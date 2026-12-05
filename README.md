@@ -264,7 +264,7 @@ input that starts true gives a rising edge at t = 0; use `IC = 1` to suppress it
 (at `u = On` / `u = Off` too). `u` has type `T` (mask; 8/16-bit integer / fixed point, the
 input port gets it); `On` and `Off` must be exact in `T` and in its range, `Off <= On`
 (mask error `lib_signal:param`, checked by `lib/signal_mask_init.m`), so a threshold is never
-rounded silently by the Compare To Constant blocks.
+rounded silently (the comparisons are Relational Operators against constants of type `T`).
 `IC` = initial y (default 0).
 
 **FaultCounter** (input fault; outputs Failed, cnt `IntScal_u16`)
@@ -617,7 +617,8 @@ match the step; the others inherit their sample time. All blocks work element-wi
   port gets type `T`, so a wrong type is a compile error.
 - **Arithmetic:** the input's stored integer in int32 (Data Type Conversion, Stored Integer),
   integer math, back to the output type; no float, no 64-bit, no libm. Divisions are C `/`
-  (int32 rounds toward zero, uint32 floor).
+  (int32 rounds toward zero, uint32 floor). Type-converting blocks saturate on integer overflow
+  (a safety clamp; the values are in range by construction).
 - **Parameters** are real-world values. `lib/signal_mask_init.m` converts them to stored
   integers and rejects (mask error, id `lib_signal:param`) values that are not a multiple of the
   type's step, outside its range, or would overflow. Rates are per second with `TaskRate` (the
