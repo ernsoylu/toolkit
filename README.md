@@ -20,7 +20,7 @@ tests/
   toolkit_test.sldd         references toolkit.sldd (used by both test models)
   toolkit_test.slx          arithmetic examples, MIL + SIL harnesses
   toolkit_types_test.slx    every distinct scaling x {add, sub, mul, div, mulx, neg, abs} + externs
-  toolkit_test.mldatx       Simulink Test file (suites Arithmetic, DataTypes, Library, Timers, Bits, Math; MIL, SIL, PIL)
+  toolkit_test.mldatx       Simulink Test file (suites Arithmetic, DataTypes, Library, Timers, Bits, Math, Signal; MIL, SIL, PIL)
   *.mat                     test inputs, baseline, oracle
   build_types_test.m        regenerates toolkit_types_test + input + oracle
   types_test_oracle.m       exact integer reference ("oracle"), same-type arithmetic
@@ -48,19 +48,23 @@ script/
   build_lib_bits.m          recreates lib_bits + its entry in lib.slx
   build_lib_can.m           recreates lib_can + its entry in lib.slx
   build_lib_math.m          recreates lib_math + its entry in lib.slx
+  build_lib_signal.m        recreates lib_signal + its entry in lib.slx
+  mab_attributes.m          MAB block settings + layout of the lib_logic / lib_signal block contents
   add_masked_block.m        masked library block helper (build_lib_bits / build_lib_can)
 lib/
   lib.slx                   top block library (Library Browser: "toolkit"), opens:
-  lib_logic.slx               edge detection, SR latch
+  lib_logic.slx               edge detection, SR latch, hysteresis, fault/up-down counters, toggle, sample-hold, voting, median
   lib_timers.slx              timer blocks (masked, link to lib_timers_core)
   lib_timers_core.slx         TimerChart Stateflow charts (one per mode set)
   lib_bits.slx                bits: pack/unpack, join/split, write, byte swap, sticky flags, fields, rotate, popcount, parity, find first set
   lib_can.slx                 CAN: CanSignalUnpack/Pack (DBC layout), Crc8, Crc16, AliveCounter, AliveCheck
   lib_math.slx                integer math without libm: sin/cos/tan, atan2, asin/acos, angle <-> phase, sqrt, 1/sqrt, log2/ln, exp2/exp
+  lib_signal.slx              signal conditioning and control: PT1, rate limiter, moving average, 1-D/2-D lookup, scaling, range/gradient checks, PI, integrator
   crc_table.m                 CRC lookup table for Crc8 / Crc16
   timer_mask_init.m         shared mask initialization of the timer blocks
   bits_mask_init.m          shared mask initialization of the bits blocks (builds the ports)
   field_mask_init.m         shared bit-field engine (BitField*, CanSignal*): builds the contents
+  signal_mask_init.m        shared mask initialization of the lib_signal blocks and lib_logic/Hysteresis
   slblocks.m                registers lib.slx in the Library Browser
 pil/rp2040/                 PIL target for an RP2040 board (Raspberry Pi Pico or compatible) over USB
   setup_rp2040_pil.m          builds the Pico SDK platform library, registers the RP2040 toolchain
@@ -226,6 +230,11 @@ Blocks follow MAB: inports left / outports right, orthogonal named lines (lines 
 inports and chart outputs show the propagated name), descriptive block names, Unit
 Delay `IC`/`Ts` shown, a Description on every block and chart, and a description
 annotation in every block (`Input:` / `Description:` / `Output:`, in that order).
+In lib_logic and lib_signal (`script/mab_attributes.m`): every block shows its parameters,
+Sum blocks are rectangular, logical / relational blocks require inputs of the same type,
+type-converting blocks saturate on integer overflow with rounding `Simplest`, and feedback
+lines (plus the few crossings layout cannot avoid) are local Goto / From pairs. Model Advisor
+jc_0903 / db_0032 / db_0042 / jc_0651 / db_0140 / jc_0645 report nothing inside these blocks.
 
 ### Logic (`lib_logic.slx`)
 
@@ -670,7 +679,7 @@ The master copy is the `toolkit_test` configuration; every test model copies it 
 is built. One deliberate exception: `toolkit_test` and `toolkit_types_test` keep
 `IntegerOverflowMsg` and `IntegerSaturationMsg` at `warning`, because their divide-by-zero
 and saturating-arithmetic cases overflow and saturate on purpose. The library test models
-(`lib_test`, `timers_test`, `bits_test`, `math_test`) set both back to `error`, so every library block is
+(`lib_test`, `timers_test`, `bits_test`, `math_test`, `signal_test`) set both back to `error`, so every library block is
 simulated with overflow and saturation as errors. Production models
 should use `error`.
 
@@ -730,7 +739,7 @@ cases fail at pre-load ("PIL tests are disabled").
 ```matlab
 pil_target()                              % current target: 'None' | 'RP2040' | 'ESP8266'
 pil_target('ESP8266')                     % set it (or pil_target(2)); kept across sessions
-results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % the 4 PIL cases on that board
+results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % the 5 PIL cases on that board
 ```
 
 The PIL cases are the same for both boards: their pre-load callback `pil_target('check', mdl)`
@@ -763,7 +772,8 @@ rp2040pil.findBoard()                     % where is it: "RP2040 on /dev/ttyACM0
 results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')
 ```
 
-About 4 minutes for the four PIL cases (each: build, flash, run; `Math_PIL` 83 s). The board is
+About 5 minutes for the five PIL cases (each: build, flash, run; `Math_PIL` 83 s, `Signal_PIL` 52 s,
+`Lib_PIL` 30 s). The board is
 found by its USB vendor id (2e8a) in any state: PIL firmware, MicroPython (entered into the
 bootloader with `machine.bootloader()`) or already in the bootloader (RPI-RP2 drive); the
 launcher passes the port it comes back on to the host connection. `RP2040_PIL_PORT` forces a port.
@@ -781,7 +791,7 @@ launcher passes the port it comes back on to the host connection. `RP2040_PIL_PO
 
 ### PIL on an ESP8266
 
-The same four PIL cases run on an ESP8266 (Xtensa lx106 at 160 MHz, no FPU, no hardware divide;
+The same five PIL cases run on an ESP8266 (Xtensa lx106 at 160 MHz, no FPU, no hardware divide;
 NodeMCU / ESP-12 board with a CH340, CP210x or FTDI USB-serial bridge), with ESP8266_RTOS_SDK
 v3.4 (the ESP-IDF style SDK of the ESP8266). `pil/esp8266` is the custom PIL target.
 
@@ -800,8 +810,8 @@ esp8266pil.findBoard()                    % "ESP8266 on /dev/ttyUSB0 (1a86:7523 
 results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')
 ```
 
-About 12 minutes for the four PIL cases (each: build, flash, run): `Lib_PIL` 34 s, `Timers_PIL`
-52 s, `Bits_PIL` 42 s, `Math_PIL` 595 s (65536 steps, one host round trip each over a 230400-baud
+About 13 minutes for the five PIL cases (each: build, flash, run): `Lib_PIL` 34 s, `Timers_PIL`
+52 s, `Bits_PIL` 42 s, `Signal_PIL` 58 s, `Math_PIL` 595 s (65536 steps, one host round trip each over a 230400-baud
 UART; 46 s on the RP2040's USB).
 
 - **How it works:** `ToolkitERT_PIL` gets the toolchain `ESP8266 GCC (RTOS SDK) | gmake (64-bit
