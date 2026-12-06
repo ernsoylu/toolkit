@@ -8,6 +8,7 @@ the user edits. RP2040 is implemented; ESP8266 is accepted by the configuration 
 "not implemented" at generate/build.
 
 Status: draft plan (2026-12-06). Nothing below is built yet.
+Confirmed decisions and remaining questions are recorded in section 9.
 
 ---
 
@@ -20,14 +21,17 @@ toolkit new ~/work/heater Target RP2040 ...
 
 % in the new project (opens automatically; the toolkit submodule is a referenced project)
 toolkit module add heater_ctrl Task fast In "temp:TempScal0p01_s16" Out "heater:PctScal0p01_u16"
+toolkit module add temp_scale Task fast In "counts:IntScal_u16" Out "temp:TempScal0p01_s16"
 toolkit pin add heater_pwm GP15 PWM Freq 1000      % signal name, pin, kind, options
+toolkit pin add temp_raw GP26 ADC
+% edit project.json connections explicitly (see section 3)
 toolkit generate                                   % rebuild wrapper + target glue from project.json
 toolkit build                                      % code generation + Pico SDK firmware (.uf2)
 toolkit flash                                      % reuses toolkit/pil/rp2040/flash_uf2.sh
 toolkit update Ref v0.3.0                          % move the submodule, regenerate, check
 ```
 
-`project.json` is the single source of truth (target, board, tasks, modules, pins). Every
+`project.json` is the single source of truth (target, board, tasks, modules, pins, connections). Every
 command edits it and calls `generate`. Users may also edit it by hand and run `toolkit generate`.
 
 ---
@@ -37,7 +41,7 @@ command edits it and calls `generate`. Users may also edit it by hand and run `t
 ```
 heater/                            git repo (git init by `toolkit new`)
   heater.prj                       MATLAB project; references toolkit/ (relative)
-  project.json                     target, board, tasks, modules, pins, toolkit ref
+  project.json                     target, board, tasks, modules, pins, connections, toolkit ref
   .gitignore                       work/, *.slxc, slprj/, *_rtw/, target/*/build/
   .gitmodules
   README.md                        how to add modules / pins, build, flash; licence note
@@ -47,7 +51,7 @@ heater/                            git repo (git init by `toolkit new`)
   modules/<mod>/<mod>.slx          SWC: created once with boilerplate, then owned by the user
   target/rp2040/
     CMakeLists.txt                 GENERATED: Pico SDK project of the firmware
-    main.c                         GENERATED: init, scheduler loop, overrun counters
+    main.c                         GENERATED: init, scheduler integration (Q4), overrun counters
     io_map.c / io_map.h            GENERATED: pin init, read inputs, write outputs
     pico_sdk_import.cmake          copied from toolkit/pil/rp2040
   target/esp8266/README.md         placeholder (dummy target)
@@ -67,7 +71,7 @@ are never overwritten: `generate` only creates missing ones and updates `Ts_<mod
   "name": "heater",
   "target": "RP2040",
   "board": "pico",
-  "toolkit": { "url": "https://github.com/ernsoylu/toolkit.git", "ref": "main", "commit": "4870752" },
+  "toolkit": { "url": "https://github.com/ernsoylu/toolkit.git", "ref": "v0.1.0", "commit": "<full commit resolved from tag>" },
   "tasks": [
     { "name": "fast",       "period": 0.01, "kind": "periodic"   },
     { "name": "slow",       "period": 0.05, "kind": "periodic"   },
@@ -76,16 +80,27 @@ are never overwritten: `generate` only creates missing ones and updates `Ts_<mod
   "modules": [
     { "name": "heater_ctrl", "task": "fast",
       "in":  [ { "name": "temp",   "type": "TempScal0p01_s16" } ],
-      "out": [ { "name": "heater", "type": "PctScal0p01_u16" } ] }
+      "out": [ { "name": "heater", "type": "PctScal0p01_u16" } ] },
+    { "name": "temp_scale", "task": "fast",
+      "in":  [ { "name": "counts", "type": "IntScal_u16" } ],
+      "out": [ { "name": "temp", "type": "TempScal0p01_s16" } ] }
   ],
   "pins": [
     { "signal": "heater_pwm", "pin": 15, "kind": "PWM", "freq": 1000 },
-    { "signal": "temp_raw",   "pin": 26, "kind": "ADC" },
-    { "signal": "start_btn",  "pin": 2,  "kind": "DI", "pull": "up", "invert": true },
-    { "signal": "led",        "pin": 25, "kind": "DO" }
+    { "signal": "temp_raw",   "pin": 26, "kind": "ADC" }
+  ],
+  "connections": [
+    { "producer": "pin.temp_raw", "consumer": "temp_scale.counts" },
+    { "producer": "temp_scale.temp", "consumer": "heater_ctrl.temp" },
+    { "producer": "heater_ctrl.heater", "consumer": "pin.heater_pwm" }
   ]
 }
 ```
+
+The release tag and commit above illustrate the manifest format. `new` resolves an existing
+release tag and records its full commit. `temp_scale` is a user-owned module whose sensor
+calibration must be supplied by the user. Pin endpoints use `pin.<signal>` and module endpoints
+use `<module>.<port>`. Connections are saved explicitly in `project.json`.
 
 Read/write with `jsondecode` / `jsonencode(..., PrettyPrint=true)`; no extra dependency.
 
@@ -97,6 +112,8 @@ Validation in `toolkit` (errors name the field):
 - tasks: periods are whole ms (timers require a multiple of 1 ms), unique, periodic tasks sorted by
   rate; at most one `background` task;
 - pins: see section 6 (board table).
+- connections: producer and consumer endpoints must exist in the correct direction, each
+  consumer has at most one producer, and connected types must match.
 
 ---
 
@@ -104,16 +121,17 @@ Validation in `toolkit` (errors name the field):
 
 | Topic | Decision | Why |
 |-------|----------|-----|
-| Script | One function file `toolkit.m` at the toolkit root (subcommands as local functions) + `manager/templates/` for C/CMake/README templates | Root is on the toolkit project path, so the submodule copy is callable in every generated project. No `toolkit.slx` exists, so no shadowing. App Designer UI later, on top of the same functions (open question Q1). |
-| Toolkit delivery | `git submodule add <url> toolkit`, checkout `ref`, record the commit in `project.json` | Reproducible; `toolkit update` is a submodule move + regenerate. `Source` option (local path / file URL) for offline use and for the toolkit's own tests. |
+| Script | One function file `toolkit.m` at the toolkit root (subcommands as local functions) + `manager/templates/` for C/CMake/README templates | Root is on the toolkit project path, so the submodule copy is callable in every generated project. No `toolkit.slx` exists, so no shadowing. CLI first, UI later (Q1 decided). |
+| Toolkit delivery | `git submodule add <url> toolkit`, checkout a release tag, record the full resolved commit in `project.json` | Tag-based version selection (Q3 decided). `toolkit update` is a submodule move + regenerate. `Source` option (local path / file URL) for offline use and for the toolkit's own tests. |
 | Project link | `addReference(proj, 'toolkit', 'relative')` | Toolkit path, startup and dictionaries come from the referenced project; models reference `toolkit.sldd` by file name as today. |
 | Wrapper | Export-function model `<name>_wrapper`: one root function-call inport per task (`SampleTime` = period), named `<task>Task` | Matches "trigger port per task rate"; generated code is one entry point per task (`<name>_wrapper_fastTask()`), which the scheduler calls. |
 | Modules | Rate-based single-rate models (`modules/<mod>/<mod>.slx`), placed in the wrapper as Model blocks with `ScheduleRates = on`, `ScheduleRatesWith = Ports`; the task's function-call inport drives the Model block's rate port | Toolkit blocks set explicit sample times (lib_signal TaskRate on inports/delays, timer charts `SampleTime = TaskTs`), which a plain function-call subsystem does not allow. Rate-based models scheduled through ports keep them unchanged (MathWorks "export-function model from rate-based model" pattern). Verify in spike S1. |
+| Component option | Implement the referenced-model version first. Add AUTOSAR components as an option in a later phase (Q2 decided). | AUTOSAR support has a later implementation phase with its own code interface and tooling. |
 | Module rate | Dictionary variable `Ts_<mod>` (written by `generate` from the module's task); boilerplate uses it as `TaskRate` / sample time | Moving a module to another task = edit `project.json` + `generate`; the module model does not change. |
-| Signals between modules / pins | Connected by name in `generate`: wrapper root inport `<pin signal>` or module output `<x>` -> every module input `<x>`; module outputs that match a pin output signal -> root outport. Unmatched input -> Ground + warning; unused output -> Terminator | No routing table to maintain; one rule to explain. Types must match (checked before wiring, error names both ends). Buses later if needed (Q5). |
+| Signals between modules / pins | `generate` wires the producer/consumer pairs in `project.json.connections`. Endpoints identify the module and port or the configured pin signal. Unconnected input handling remains a validation detail to resolve. | Explicit connections (Q5 decided). Types must match, and errors identify both endpoints. Name matching can suggest connections for the user to save. Bus support can follow later. |
 | Pin I/O | Wrapper root ports = configured pins (port Description: `GP15, PWM 1000 Hz`); root ports `ExportedGlobal` via code mappings; generated `io_map.c` copies pins <-> those globals | Models stay target-free (MIL/SIL/PIL work as today, ESP8266 later needs only another `io_map.c`); no device driver blocks to maintain. |
 | Raw values | ADC -> `IntScal_u16` raw counts (0..4095), PWM in -> `PctScal0p01_u16` duty, DI/DO -> `boolean` | Calibration (gain/offset of a sensor) stays in the model (`lib_signal` Scaling / Lookup1D), where it can be tuned and tested. |
-| Scheduler | Non-preemptive loop in `main.c` on `time_us_64()`: read inputs, run each due periodic task fastest first, write outputs, run background when nothing is due; per-task overrun counters | Single core, no preemption -> no torn data between tasks, no Rate Transition blocks needed. `ponytail:` ceiling = a long slow task delays the fast one; upgrade path = timer IRQ per task or slow tasks on core1 (Q4). |
+| Scheduler | Q4 remains open. FreeRTOS on RP2040 is under consideration, including SMP scheduling across both cores, priorities and core affinity. | Resolve task releases, core assignment, background-task semantics, overrun handling and inter-task data transfer before implementing the scheduler. Preemption and concurrent execution require a defined shared-data policy. |
 | Code generation | `ProjectERT` in `sldd/<name>.sldd`: copy of `ToolkitERT` with toolchain/device as `ToolkitERT_PIL` for RP2040 (`ARM Cortex-M`, `PortableWordSizes off`, `FlushToZero`, little endian, division to zero), `FixedStep = auto`, `GenCodeOnly on`. Modules and wrapper reference it (ConfigSetRef) | Same strict MISRA/MAB settings as the toolkit; firmware built by the Pico SDK, not by an Embedded Coder toolchain makefile. |
 | Firmware build | `slbuild(wrapper)` -> `packNGo(buildInfo, packType=flat)` -> unzip to `work/codegen_src` -> CMake (`CMakeLists.txt` globs it + `main.c` + `io_map.c`, links `pico_stdlib hardware_adc hardware_pwm`) -> `.elf/.uf2` | packNGo collects referenced-model code, `_sharedutils`, `datatype.h`, `externs.c` without hard-coding folders. Pico SDK path / GCC from `rp2040pil.paths()` (same env vars as PIL). |
 | Flash | `toolkit/pil/rp2040/flash_uf2.sh` | Already finds the board by USB id and handles BOOTSEL / auto-mount. Needs a 1200-baud reset hook in the firmware (`pico_stdio_usb` with reset-via-baud) - keep USB stdio in the firmware for that, plus overrun counters printable later. |
@@ -150,12 +168,13 @@ Each phase ends with a check that fails if the phase is broken.
 1. `toolkit.m` argument parsing (`toolkit new <folder> Name=Value...`), `project.json` read /
    validate / write.
 2. Preconditions: `git` on PATH, folder missing or empty, network or `Source` reachable.
-3. `git init`, `git submodule add <url> toolkit`, checkout `Ref` (default: newest tag, else
-   `main`), record commit.
+3. `git init`, `git submodule add <url> toolkit`, checkout `Ref` (default: newest release tag),
+   record the full resolved commit. A release tag must exist before this workflow is released.
 4. `matlab.project.createProject`, name, `addReference(..., 'relative')`, folders `sldd`,
    `wrapper`, `modules`, `target/<t>` on the project path, `SimulinkCacheFolder` /
    `SimulinkCodeGenFolder` = `work/cache` / `work/codegen` (as toolkit).
-5. Write `.gitignore`, README from template, `project.json`; stage (no commit unless `Commit=true`).
+5. Write `.gitignore`, README from template, `project.json`. Automatic staging and initial-commit
+   behaviour remain pending under Q6.
 6. Toolkit side change: `script/project_startup.m` asks for the PIL target only when toolkit is
    the top-level project (when referenced: keep the last choice / `TOOLKIT_PIL_TARGET`, no dialog).
 
@@ -181,8 +200,9 @@ Check: every module model passes `SimulationCommand update` and `slbuild` with `
 
 1. Recreate `wrapper/<name>_wrapper.slx` from `project.json` (delete + rebuild, as
    `build_lib_timers`): function-call inports per task, root inports/outports per pin, Model
-   blocks per module grouped in a column per task, name-based wiring (section 4), Ground /
-   Terminator for open ends, `IsExportFunctionModel` on, Description on the model.
+   blocks per module grouped in a column per task, explicit wiring from `project.json.connections`
+   (section 4), `IsExportFunctionModel` on, Description on the model. Resolve unconnected-input
+   handling before implementation.
 2. Root port code mappings `ExportedGlobal` (S3).
 3. Layout rules from CLAUDE.md (straight lines, Goto/From for backwards lines, named lines).
 4. Regenerate `Ts_<mod>` entries; warn about modules whose port list no longer matches
@@ -201,8 +221,9 @@ export-function models; Model Advisor jc_0903 / db_0032 / db_0042 on the wrapper
      `adc_select_input` per read for ADC, `pwm_set_wrap` from `freq` (125 MHz clock, divider
      computed in `generate`, checked for range) and `pwm_set_chan_level` from duty
      (`level = duty_stored * wrap / 10000`, uint32 math).
-   - `main.c`: `io_init(); <name>_wrapper_initialize();` then the loop of section 4; overrun
-     counters `volatile uint32_t task_overruns[N]`.
+   - `main.c`: `io_init(); <name>_wrapper_initialize();` then the scheduler selected under Q4;
+     overrun counters `volatile uint32_t task_overruns[N]`. FreeRTOS integration, if selected,
+     adds the required kernel dependency, configuration and task creation.
 3. `toolkit build`: `slbuild` -> packNGo -> CMake configure (Pico SDK path, GCC from
    `rp2040pil.paths()`) -> make -> `work/fw/<name>.uf2`; prints size and path.
 4. `toolkit flash`: `flash_uf2.sh` with `RP2040_PIL_PORT` honoured.
@@ -225,7 +246,8 @@ Check: `toolkit new ... Target ESP8266` succeeds, `toolkit build` raises
 
 1. `tests/toolkit_manager_test.m` (added to `buildtool check`):
    - creates a project in `tempname` from this checkout (`Source = pwd`, no network);
-   - tasks fast/slow/background, two modules wired by name, one pin of each kind;
+   - tasks fast/slow/background, two modules connected through explicit producer/consumer entries,
+     one pin of each kind;
    - asserts: project reference, wrapper update, codegen entry points per task, generated code grep
      (no float/double/`math.h`), `io_map.c` contains the pins;
    - rejections: ADC on GP2, two signals on one pin, two PWM pins on one slice with different
@@ -273,15 +295,18 @@ Other boards (`board` field): a new table row set, same rules. UART / I2C / SPI 
 
 ---
 
-## 9. Open questions (defaults in bold, used unless you say otherwise)
+## 9. Decisions and remaining questions
 
-- **Q1** UI: **command-line `toolkit` first**; App Designer front-end (`toolkit app`) later?
-- **Q2** SWC flavour: **plain Simulink referenced models**; or AUTOSAR SWCs (needs AUTOSAR
-  Blockset, different code interface)?
-- **Q3** Toolkit version for new projects: **newest tag** (falls back to `main` until a tag
-  exists); or always `main`?
-- **Q4** Scheduling: **non-preemptive loop on core0**; or timer-IRQ preemption / core1 for slow
-  tasks?
-- **Q5** Inter-module signals: **wired by matching port names**; or buses / an explicit routing
-  table in `project.json`?
-- **Q6** Commit after `toolkit new`: **stage only**; or an initial commit?
+Decisions recorded on 2026-12-06.
+
+| ID | Topic | Status | Decision |
+|----|-------|--------|----------|
+| Q1 | User interface | Decided | Implement the CLI first and the UI later. |
+| Q2 | Component type | Decided | Implement referenced models first. Add AUTOSAR components as a selectable option later. |
+| Q3 | Toolkit version | Decided | Use release tags and record the full resolved commit in `project.json`. |
+| Q4 | Scheduler | Open | Discuss FreeRTOS, including how SMP schedules both RP2040 cores using priority and affinity. Select the execution and data-transfer policy before implementation. |
+| Q5 | Signal routing | Decided | Use explicit producer/consumer connections in `project.json`. |
+| Q6 | Git setup after `toolkit new` | Pending | Decide automatic staging and initial-commit behaviour later. |
+
+The scheduler discussion must also resolve whether `background` is periodic or idle-time work,
+how tasks exchange coherent data across rates and cores, and what happens after a missed release.
