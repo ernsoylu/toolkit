@@ -1,0 +1,30 @@
+name: host tests
+# buildtool check: 14 MIL/SIL cases + tests/toolkit_checks_test.m, TOOLKIT_PIL_TARGET=None (no board).
+# Fails on a failed or incomplete test; JUnit results in work/results are kept as an artifact.
+# Public repository: the MathWorks actions license these products; a private one needs
+# a batch licensing token (MLM_LICENSE_TOKEN secret).
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      TOOLKIT_PIL_TARGET: None
+    steps:
+      - uses: actions/checkout@v4
+      - uses: matlab-actions/setup-matlab@v2
+        with:
+          release: R2025b
+          products: >
+            Simulink Stateflow Fixed-Point_Designer MATLAB_Coder Simulink_Coder
+            Embedded_Coder Simulink_Test
+      - uses: matlab-actions/run-build@v2
+        with:
+          tasks: check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: work/results

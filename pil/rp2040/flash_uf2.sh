@@ -51,10 +51,11 @@ if [ -z "$dev" ]; then
     to_bootloader "$port" "$pid"
     dev=$(wait_for find_drive 50) || { echo "flash_uf2: $port did not enter the bootloader: hold BOOTSEL while plugging the board in" >&2; exit 1; }
 fi
-mnt=$(lsblk -no MOUNTPOINT "$dev" | head -1)
+mount_of() { m=$(lsblk -no MOUNTPOINT "$dev" | head -1); [ -n "$m" ] && echo "$m"; }
+mnt=$(mount_of || true)
 if [ -z "$mnt" ]; then
-    udisksctl mount -b "$dev" >/dev/null
-    mnt=$(lsblk -no MOUNTPOINT "$dev" | head -1)
+    udisksctl mount -b "$dev" >/dev/null 2>&1 || true          # fails with AlreadyMounted if the desktop auto-mounts it first
+    mnt=$(wait_for mount_of 50) || { echo "flash_uf2: could not mount $dev" >&2; exit 1; }
 fi
 cp "$uf2" "$mnt/" && sync || true                              # the drive vanishes when the copy completes
 line=$(wait_for find_port 50) || { echo "flash_uf2: no serial port after flashing" >&2; exit 1; }

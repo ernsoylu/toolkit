@@ -1,6 +1,7 @@
 function setup_esp8266_pil(varargin)
 %SETUP_ESP8266_PIL Build the ESP8266 PIL platform and register its toolchain + PIL target.
-%   setup_esp8266_pil            % build into <project>/work/pil_esp8266 (skips the SDK build if done)
+%   setup_esp8266_pil            % build into <project>/work/pil_esp8266 (skips the SDK build if the
+%                                % SDK commit, compiler, MATLAB and platform sources are unchanged: pil_stamp)
 %   setup_esp8266_pil('rebuild') % force the SDK build
 % Needs: ESP8266_RTOS_SDK v3.4 (ESP8266_RTOS_SDK_PATH, default ~/esp/ESP8266_RTOS_SDK), its
 % xtensa-lx106-elf GCC 8.4 (ESP8266_GCC_BIN, default ~/esp/xtensa-lx106-elf/bin), cmake + make and
@@ -20,7 +21,8 @@ if ~isfile(p.Python)                                                 % Python 3.
     assert(st == 0, 'Python environment for the SDK failed (needs uv):\n%s', out);
 end
 
-if ~isfile(fullfile(p.Build, 'rtio_echo.elf')) || any(strcmp(varargin, 'rebuild'))
+stamp = pil_stamp(p.Sdk, fullfile(p.GccBin, 'xtensa-lx106-elf-gcc'), p.Here); sf = fullfile(p.Build, 'pil_stamp.txt');
+if ~isfile(fullfile(p.Build, 'rtio_echo.elf')) || ~isfile(sf) || ~strcmp(strtrim(fileread(sf)), stamp) || any(strcmp(varargin, 'rebuild'))
     if ~isfolder(p.Build), mkdir(p.Build); end
     cfg = fullfile(p.Build, 'sdkconfig');
     if ~isfile(cfg), fclose(fopen(cfg, 'w')); end                    % the SDK wants it to exist; filled from sdkconfig.defaults
@@ -29,6 +31,7 @@ if ~isfile(fullfile(p.Build, 'rtio_echo.elf')) || any(strcmp(varargin, 'rebuild'
         p.Here, p.Sdk, fullfile(matlabroot, 'toolbox', 'coder', 'rtiostream', 'src'), p.GccBin, ...
         fileparts(p.Python), p.Python, p.Sdk, p.Build, cfg);           % CMake 4: mbedtls asks for CMake < 3.5
     [st, out] = sh(cmd); assert(st == 0, 'ESP8266_RTOS_SDK build failed:\n%s', out);
+    writelines(stamp, sf);                                           % SDK / compiler / sources of this build
 end
 
 % SDK link line of rtio_echo: flags before the objects -> LDFLAGS; libraries, scripts and -u

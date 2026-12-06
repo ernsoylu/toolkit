@@ -220,6 +220,22 @@ make_types_oracle_baseline(blFile, inFile);
 tf = sltest.testmanager.load(fullfile(td,'toolkit_test.mldatx'));
 ts = getTestSuites(tf); ts = ts(strcmp({ts.Name},'DataTypes')); tcs = getTestCases(ts);
 for k = 1:numel(tcs), tin = getInputs(tcs(k)); map(tin(1), 0); end   % 0 = map by block name
+% ---- DataTypes_PIL (tag PIL): every type, 32-bit decimal multiply, division, cross-family cases
+% on the target board against the same stored-integer oracle (configuration as add_pil_case)
+old = tcs(strcmp({tcs.Name}, 'DataTypes_PIL')); if ~isempty(old), remove(old); end
+if ~isempty(getConfigSet(mdl, 'ToolkitERT_PIL')), detachConfigSet(mdl, 'ToolkitERT_PIL'); end
+cs = copy(getConfigSet(mdl, 'ToolkitERT')); cs.Name = 'ToolkitERT_PIL'; set_param(cs, 'PortableWordSizes', 'off');
+attachConfigSet(mdl, cs, true); save_system(mdl);
+mil = tcs(strcmp({tcs.Name}, 'MIL_vs_oracle'));
+tc = createTestCase(ts, 'simulation', 'DataTypes_PIL');
+setProperty(tc, 'Model', mdl, 'SimulationMode', 'Processor-in-the-Loop (PIL)', ...
+    'ConfigSetOverrideSetting', 2, 'ConfigSetName', 'ToolkitERT_PIL', ...
+    'PreloadCallback', sprintf('pil_target(''check'', ''%s'');', mdl), 'CleanupCallback', ...
+    ['Simulink.fileGenControl(''set'', ''CacheFolder'', fullfile(char(currentProject().RootFolder), ''work'', ''cache''), ' ...
+     '''CodeGenFolder'', fullfile(char(currentProject().RootFolder), ''work'', ''codegen''), ''createDir'', true);']);
+tc.Tags = 'PIL';
+tin = addInput(tc, inFile); map(tin, 0);
+cc = getCustomCriteria(tc); cc.Enabled = true; cc.Callback = getCustomCriteria(mil).Callback;
 saveToFile(tf);
 
 fprintf('%s: %d types, %d externs, %d enums, %d cross-family cases, %d inports, %d outports, N=%d\n', mdl, ...

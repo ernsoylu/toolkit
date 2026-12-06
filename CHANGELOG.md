@@ -1,0 +1,56 @@
+# Changelog
+
+Format: one section per release, newest first. Interface changes (types, constants, enums,
+block behaviour visible to a consumer) are marked **interface**.
+
+## Unreleased
+
+Fixes from the library and artefact gap report (`docs/Toolkit-Library-and-Artefact-Gap-Report.md`).
+
+### Fixed
+- **interface** lib_timers: a preset that is not a multiple of TaskRate is rounded up to whole task
+  steps from its physical value. It was first rounded to the time type's step, so 4 ms at 10 ms
+  expired at step 0 instead of 1 and 14 ms at step 1 instead of 2. A preset that rounds above the
+  type maximum is an error (`lib_timers:PTRange`).
+- lib_timers: ET no longer trips the saturation diagnostic at the type maximum (MinOnOff counted
+  past 655.35 s with a 16-bit time word); every chart limits the increment to the type maximum.
+- lib_signal: gains just inside the 1e-4 tolerance at the fraction limit are accepted (best
+  semiconvergent, e.g. Ki * TaskRate = 6.103e-5 -> 1/16384).
+- lib_math: `Ln` rejects a zero, negative or non-finite InputStep (`lib_math:InputStep`);
+  `RsqrtLut` icon draws its `e` port label.
+- PIL setup rebuilds the board platform when the SDK commit, compiler, MATLAB release or
+  platform sources change (`script/pil_stamp.m`), not only when no build exists.
+- RP2040 flashing no longer fails when the desktop auto-mounts the BOOTSEL drive first
+  (`flash_uf2.sh`: "AlreadyMounted").
+- Project: obsolete `tests/toolkit_pil.mldatx` entry removed; `mab_attributes.m`,
+  `add_pil_case.m`, `findBoard.m` and the two vendor PDFs registered.
+- DataTypes test regenerated (enum `AliveStatus` was missing).
+- README: DataTypes diagnostics (overflow warning, saturation none), rebuild order (CAN before
+  DataTypes, Signal builders).
+
+### Changed
+- **interface** `DEG2RAD` is `NumScal0p000001_u16` (stored 0.017453, rel. error 1.7e-5; was
+  `NumScal0p00001_u16`, 0.01745, 1.9e-4). New family `NumScal0p000001_*` (six types).
+  Upgrade: clear the contents of the code generation and cache folders (slprj); a stale
+  shared `externs.h` fails the build with "alias types ... do not match".
+- **interface** `toolkit.sldd` holds `ToolkitERT`, the strict configuration for consumer models
+  (overflow and saturation as errors), for use through a configuration reference.
+
+### Added
+- lib_signal `SignalQualifier`: signal freshness (explicit new-sample input), last-valid hold,
+  substitution and `SigQual` / age outputs; tests `SQ_a`, `SQ_b`, `SQ_v`, `testQualifierTimes`.
+- `examples/temp_control.slx`: consumer example (RangeCheck + SignalQualifier + PI heater) that links
+  only `toolkit.sldd` and uses `ToolkitERT` by reference; saved trace and expected outputs,
+  `testConsumerExample` (MIL, SIL).
+- **interface** `LICENSE.md`: PolyForm Noncommercial License 1.0.0 (commercial use by separate licence).
+- Tests: timer preset boundaries (4 ms, 14 ms, PT_off, largest u16 preset), a 656 s dwell
+  through the u16 time limit, PI / integrator gain at the fraction limit, CAN FD (12 and 64-byte
+  frames, Intel and Motorola, last legal bit, hand vector 0xABC at 500|12), 16-bit parity, the
+  other method of Exp2 / Exp2U32 / Exp / ExpU32, `DataTypes_PIL` (tag PIL).
+- `tests/toolkit_checks_test.m`: mask rejection diagnostics, enum outputs vs dictionary, enum
+  manifest (`sldd/enums_manifest.csv`), diagnostics of every test model and harness, strict
+  configuration, project membership vs git, integer-only generated code.
+- `buildfile.m` (`buildtool check | pil | regenerate`), `.github/workflows/ci.yml`,
+  `THIRD_PARTY_NOTICES.md`, `docs/requirements.md` (with measured timer coverage),
+  `docs/interface_catalogue.md`, `docs/codegen_evidence.md`.
+- `testTimerCoverage`: decision / condition / MC/DC of the timer charts with a regression floor.

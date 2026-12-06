@@ -31,7 +31,8 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - New enum in `enums.sldd`: `Simulink.data.dictionary.EnumTypeDefinition`, storage
   `uint8`, `DataScope = 'Exported'`, `HeaderFile = 'enums.h'`,
   `AddClassNameToEnumNames = true`, first value = safe default. `appendEnumeral`
-  then `removeEnumeral(ed,1)` (drops the placeholder `enum1`).
+  then `removeEnumeral(ed,1)` (drops the placeholder `enum1`). Any enum change is an exported
+  C interface change: update `sldd/enums_manifest.csv` in the same commit (`testEnumManifest`).
 - New cross-family combination a model relies on: add a row to `mixc` in
   `build_types_test.m` (oracle: `mixed_test_oracle`).
 - Dictionary chain: `toolkit_test.sldd -> toolkit.sldd -> {datatypes, externs, enums}`.
@@ -48,7 +49,8 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   creates the `AliveStatus` enum), integer math (sin/cos/tan, atan2, asin/acos, angle <-> phase, sqrt, 1/sqrt, log2/ln, exp2/exp) in `lib_math.slx`
   (`script/build_lib_math.m`, test `build_math_test.m`), signal conditioning and control (PT1,
   rate limiter, moving average, 1-D / 2-D lookup, scaling, range / gradient checks, PI, integrator) in
-  `lib_signal.slx` (`script/build_lib_signal.m`, test `build_signal_test.m`; types and real-world
+  `lib_signal.slx` (`script/build_lib_signal.m`, test `build_signal_test.m`, consumer example
+  `examples/build_temp_control.m` (checked by `testConsumerExample`); types and real-world
   parameters -> stored-integer constants in `lib/signal_mask_init.m`, all math int32 on stored integers;
   blocks with a TaskRate set it as the SampleTime of their inports/delays; MATLAB Function cores loop over
   `numel(x)` so vectors work; lib_logic/Hysteresis reuses the mask init, kind `'Hysteresis'`). Bit fields (BitField*, CanSignal*)
@@ -133,7 +135,8 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   bin < 64 KB). Opening the CH340 port from MATLAB does not reset the board; pyserial does.
   `libmwrtiostreamserial` accepts at most 230400 baud ("Invalid baud rate" above): keep
   `PIL_BAUD` (rtiostream_esp8266.c) = `esp8266pil.paths().Baud` = 230400. After changing the
-  target side, `setup_esp8266_pil('rebuild')` and clear `work/codegen_pil_esp8266/*` (PIL apps are
+  target side, the setup rebuilds the platform by itself (`pil_stamp`: SDK commit, compiler, MATLAB,
+  non-.m files of `pil/<target>`; `'rebuild'` forces it); still clear `work/codegen_pil_esp8266/*` (PIL apps are
   not relinked when only the SDK libraries change). A `TOOLKIT_PIL_TARGET` left set in the MATLAB
   session re-selects that target whenever the project startup runs.
 - Toolchain from a copy of the host GNU toolchain: change options with
@@ -148,8 +151,10 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 
 1. `run('tests/build_types_test.m')` - rebuilds `toolkit_types_test`, its harnesses,
    input MAT and oracle MAT from the dictionaries.
-2. `runtests('tests/toolkit_test.mldatx')` - all test cases must pass (19: seven suites x MIL/SIL,
-   plus 5 PIL cases tagged `PIL` that need the `pil_target` board; without it select `~HasTag('PIL')`).
+2. `buildtool check` (or `runtests('tests/toolkit_test.mldatx')` + `runtests('tests/toolkit_checks_test.m')`):
+   all must pass (20 cases: seven suites x MIL/SIL, plus 6 PIL cases tagged `PIL` that need the
+   `pil_target` board, `buildtool pil`; without it select `~HasTag('PIL')`). Rebuild order when
+   regenerating: `build_lib_can` before `build_types_test` (AliveStatus), see `buildtool regenerate`.
 3. If `toolkit_test` config changes, recreate its harnesses (`sltest.harness.delete`
    / `create`): harnesses keep a copy of the config from creation time and fail with
    `MdlRefInconsistentOptimSettingsStr`.
@@ -250,9 +255,14 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   current folder. Restore with
   `Simulink.fileGenControl('set','CacheFolder',<root>/work/cache,'CodeGenFolder',<root>/work/codegen,'createDir',true)`.
 - "Content ... does not match content in slprj folder" (e.g. after editing a
-  parameter Description) or "configuration differs from ... _sharedutils": clear the
+  parameter Description), "configuration differs from ... _sharedutils" or "alias types for
+  the following shared data do not match" (after changing a constant's type): clear the
   *contents* of `work/codegen` and `work/cache`, not the folders (deleting the folders
   removes them from the MATLAB path).
+- `/tmp` is RAM (tmpfs): Data Inspector stores (`/tmp/*.dmr`) grow with every logged run (the
+  66410-step timer input adds GBs) and survive a crash. When `/tmp` fills, the slxc write fails
+  ("Could not write zip entry"), PIL runs log empty outputs and Test Manager reports "Simulation
+  stopped before end time". `Simulink.sdi.clear` between long runs; delete `.dmr` files no process holds.
 - To inspect generated code, read `work/codegen/<model>_ert_rtw/` only after a build
   that actually ran; check the file timestamp against the model.
 - The oracle uses int64 integer math on purpose: doubles mis-round decimal ties

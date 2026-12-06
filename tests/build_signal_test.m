@@ -27,6 +27,11 @@ Rr = rand(N,1) < 0.03; Rr(1:15) = false;
 C = zeros(N,1); C(1) = 0;                                   % int8: walk with jumps over the whole range
 for k = 2:N, st = randi([-6 6]); if rand < 0.06, st = randi([-120 120]); end, C(k) = min(max(C(k-1) + st, -128), 127); end
 V = [A, min(max(round(15000*sin(2*pi*(0:N-1)'/97)) + randi([-200 200], N, 1), -32000), 32000)];   % vector, 2 elements
+% SignalQualifier: no sample at startup (1..20), a sample every 5 steps (identical values while a is
+% constant, 21..50), a gap of 79 steps (hold expires), recovery, implausible samples (ok false), a
+% gap of 31 steps (recovers within the hold), samples every step at the end
+F = false(N,1); F(21:5:120) = true; F(200:5:299) = true; F(331:5:370) = true; F(371:N) = true;
+K = true(N,1); K([230 235 240 350]) = false;
 t = (0:N-1)'*Ts;
 
 % ---- instances: name, block, mask parameters, input sources
@@ -49,6 +54,9 @@ I = {
  'PI_a' 'PI'            {'T','NumScal0p01_s16','Ty','NumScal0p01_s16','Kp','2','Ki','0.5','YMin','-100','YMax','150'} {'a','r'}
  'PI_b' 'PI'            {'T','NumScal0p01_s16','Ty','IntScal_s16','Kp','0.35','Ki','3','YMin','-500','YMax','500'}   {'a','r'}
  'LI_a' 'LimitedIntegrator' {'T','NumScal0p01_s16','Ty','NumScal0p01_s16','K','1','Lo','-50','Hi','80','IC','10'} {'a','r'}
+ % gain at the fraction limit: Ki*TaskRate = 6.103e-5, next convergent 1/16385 > d max; 1/16384 (rel.err 8.4e-5)
+ 'PI_k' 'PI'            {'T','NumScal0p01_s16','Ty','NumScal0p01_s16','Kp','0','Ki','0.006103','YMin','-100','YMax','150'} {'a','r'}
+ 'LI_k' 'LimitedIntegrator' {'T','NumScal0p01_s16','Ty','NumScal0p01_s16','K','0.006103','Lo','-50','Hi','80','IC','10'} {'a','r'}
  'L2_ba' 'Lookup2D'     {'T1','IntScal_u16','T2','NumScal0p01_s16','Ty','NumScal0p01_s16','BP1','[200 1000 2500 3900]', ...
                          'BP2','[-100 0 150]','Table','[-50 0 20; -10 5 40; 0 30 90; 10 60 120.5]'}          {'b','a'}
  % TaskRate 0.02 (input at 0.01 s: sampled every second step)
@@ -65,6 +73,9 @@ I = {
  'MA_v' 'MovingAverage' {'T','NumScal0p01_s16','N','4','IC','0'}                                        {'v'}
  'PI_v' 'PI'            {'T','NumScal0p01_s16','Ty','IntScal_s16','Kp','0.35','Ki','3','YMin','-500','YMax','500'} {'v','r'}
  'LI_v' 'LimitedIntegrator' {'T','NumScal0p01_s16','Ty','NumScal0p01_s16','K','1','Lo','-50','Hi','80','IC','10'} {'v','r'}
+ 'SQ_a' 'SignalQualifier' {'T','NumScal0p01_s16','Timeout','0.1','Hold','0.3','Subst','20'}         {'a','f','k'}
+ 'SQ_b' 'SignalQualifier' {'T','IntScal_u16','Timeout','0.045','Hold','0','Subst','2048'}              {'b','f','k'}
+ 'SQ_v' 'SignalQualifier' {'T','NumScal0p01_s16','Timeout','0.1','Hold','0.3','Subst','20'}         {'v','f','k'}
  'L2_v' 'Lookup2D'      {'T1','NumScal0p01_s16','T2','NumScal0p01_s16','Ty','IntScal_s16','BP1','[-200 0 200]', ...
                          'BP2','[-100 100]','Table','[100 -100; 0 50; -80 120]'}                        {'v','v'}
 };
@@ -88,6 +99,8 @@ Z('y_GC_a') = gradchk(A, 5000);
 Z('y_PI_a') = pictl(A, Rr, [2 1], [1 200], -10000, 15000);     % Kp 2*0.01/0.01, Ki*Ts 0.5*0.01 = 1/200
 Z('y_PI_b') = pictl(A, Rr, [7 2000], [3 10000], -500, 500);    % Kp 0.35*0.01 = 7/2000, Ki*Ts 3*0.01*0.01 = 3/10000
 Z('y_LI_a') = limint(A, Rr, [1 100], -5000, 8000, 1000);       % K*Ts 1*0.01*0.01/0.01 = 1/100
+Z('y_PI_k') = pictl(A, Rr, [0 1], [1 16384], -10000, 15000);   % best n/d (n <= 4096, d <= 16384) of 6.103e-5
+Z('y_LI_k') = limint(A, Rr, [1 16384], -5000, 8000, 1000);
 Z('y_L2_ba') = lookup2(B, A, [200 1000 2500 3900], [-10000 0 15000], [-5000 0 2000; -1000 500 4000; 0 3000 9000; 1000 6000 12050]);
 A2 = A(1:2:end); R2 = Rr(1:2:end);                             % TaskRate 0.02: every second input sample
 Z('y_LP_a2') = pt1(A2, 6, 0);                                  % N = 0.1/0.02 + 1
@@ -101,6 +114,10 @@ Z('y_LS_v') = percol(@(u) sat(rnd((u - 1050) * -3, 100), -32768, 32767), V);
 Z('y_MA_v') = percol(@(u) movavg(u, 4, 0), V);
 Z('y_PI_v') = percol(@(u) pictl(u, Rr, [7 2000], [3 10000], -500, 500), V);
 Z('y_LI_v') = percol(@(u) limint(u, Rr, [1 100], -5000, 8000, 1000), V);
+[Z('y_SQ_a'), Z('y_SQ_a_q'), Z('y_SQ_a_age')] = qualify(A, F, K, 10, 40, 2000);   % 0.1 / 0.01 = 10, + 0.3 / 0.01
+[Z('y_SQ_b'), Z('y_SQ_b_q'), Z('y_SQ_b_age')] = qualify(B, F, K, 5, 5, 2048);      % 0.045 / 0.01 = 4.5 -> 5, hold 0
+[y1, q1, a1] = qualify(V(:,1), F, K, 10, 40, 2000); [y2, q2, a2] = qualify(V(:,2), F, K, 10, 40, 2000);
+Z('y_SQ_v') = [y1 y2]; Z('y_SQ_v_q') = [q1 q2]; Z('y_SQ_v_age') = [a1 a2];
 Z('y_L2_v') = percol(@(u) lookup2(u, u, [-20000 0 20000], [-10000 10000], [100 -100; 0 50; -80 120]), V);
 
 % ---- model ----
@@ -112,8 +129,8 @@ cs = copy(getActiveConfigSet('toolkit_test')); cs.Name = 'ToolkitERT';
 attachConfigSet(mdl, cs, true); setActiveConfigSet(mdl, cs.Name);
 set_param(cs,'IntegerOverflowMsg','error','IntegerSaturationMsg','error');   % library blocks must not overflow/saturate (toolkit_test allows both: corner-case tests)
 set_param(mdl,'StopTime',num2str((N-1)*Ts));
-inNames = {'a','b','r','c','v'}; inTypes = {'NumScal0p01_s16','IntScal_u16','boolean','int8','NumScal0p01_s16'};   % port order = Dataset order
-inDims = {'1','1','1','1','2'};
+inNames = {'a','b','r','c','v','f','k'}; inTypes = {'NumScal0p01_s16','IntScal_u16','boolean','int8','NumScal0p01_s16','boolean','boolean'};   % port order = Dataset order
+inDims = {'1','1','1','1','2','1','1'};
 for k = 1:numel(inNames)
     add_block('simulink/Sources/In1',[mdl '/' inNames{k}],'OutDataTypeStr',inTypes{k}, 'PortDimensions',inDims{k}, ...
         'SampleTime',num2str(Ts),'Position',[40 100*k 70 100*k+14]);
@@ -125,6 +142,7 @@ for i = 1:size(I,1)
     for k = 1:numel(srcs), add_line(mdl, [srcs{k} '/1'], sprintf('%s/%d', nm, k), 'autorouting','on'); end
     add_out(mdl, [nm '/1'], ['y_' nm], y0+15);
     if any(strcmp(blk, 'RangeCheck')), add_out(mdl, [nm '/2'], ['y_' nm '_fault'], y0+45); end
+    if strcmp(blk, 'SignalQualifier'), add_out(mdl, [nm '/2'], ['y_' nm '_q'], y0+35); add_out(mdl, [nm '/3'], ['y_' nm '_age'], y0+55); end
     y0 = y0 + 100;
 end
 save_system(mdl, f); addFile(proj, f);
@@ -138,6 +156,8 @@ ds = ds.addElement(timeseries(Rr, t, 'Name','r'), 'r');
 ds = ds.addElement(timeseries(int8(C), t, 'Name','c'), 'c');
 fv = fi(zeros(N,2), numerictype(1, 16, nt.Slope, 0)); fv.int = int16(V);
 ds = ds.addElement(timeseries(fv, t, 'Name','v'), 'v');
+ds = ds.addElement(timeseries(F, t, 'Name','f'), 'f');
+ds = ds.addElement(timeseries(K, t, 'Name','k'), 'k');
 inFile = fullfile(td,'signal_test_input.mat'); save(inFile,'ds'); addFile(proj, inFile);
 
 % ---- harnesses ----
@@ -155,7 +175,8 @@ for k = 1:bl.numElements
     el = bl.getElement(k); v = el.Values; z = Z(el.Name); d = v.Data;
     assert(numel(d) == numel(z), '%s: %d values vs oracle %d', el.Name, numel(d), numel(z));
     if ndims(d) == 3, z = permute(z, [2 3 1]); end              % vector outputs may log as w x 1 x N
-    if isfi(d), d.int = reshape(z, size(d)); else, d = cast(reshape(z, size(d)), class(d)); end
+    if isfi(d), d.int = reshape(z, size(d)); elseif isenum(d), d = feval(class(d), reshape(z, size(d)));
+    else, d = cast(reshape(z, size(d)), class(d)); end
     v.Data = d; el.Values = v; bl = bl.setElement(k, el);
 end
 blFile = fullfile(td,'signal_test_baseline.mat'); save(blFile,'bl'); addFile(proj, blFile);
@@ -257,6 +278,19 @@ A = 0; y = zeros(size(e));
 for k = 1:numel(e)
     if r(k), A = 0; else, A = min(max(A + e(k)*ki(1), ymin*ki(2)), ymax*ki(2)); end
     y(k) = min(max(rnd(e(k)*kp(1), kp(2)) + rnd(A, ki(2)), ymin), ymax);
+end
+end
+
+function [y, q, age] = qualify(u, fresh, ok, to, toh, subst)
+% SigQual values: INVALID 0, VALID 1, SUBSTITUTED 2, NOT_AVAILABLE 3 (enums.sldd)
+a = 65535; held = 0; seen = false; y = zeros(size(u)); q = y; age = y;
+for k = 1:numel(u)
+    if fresh(k) && ok(k), a = 0; held = u(k); seen = true; else, a = min(a + 1, 65535); end
+    if ~seen, y(k) = subst; q(k) = 3;
+    elseif a <= to, y(k) = held; q(k) = 1;
+    elseif a <= toh, y(k) = held; q(k) = 2;
+    else, y(k) = subst; q(k) = 0; end
+    age(k) = a;
 end
 end
 

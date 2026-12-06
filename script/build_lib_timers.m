@@ -96,7 +96,7 @@ for i = 1:numel(B)
     end
     mk.SelfModifiable = 'on';
     mk.Initialization = sprintf(['%% shared: lib/timer_mask_init.m (checks, time type, optional ports)\n' ...
-        '[TMode, DT, TaskTs, IC0, SL0, pl_in, pl_out] = timer_mask_init(gcb, %s);'], B(i).pstruct);
+        '[TMode, DT, TaskTs, IC0, SL0, pl_in, pl_out, ETM] = timer_mask_init(gcb, %s);'], B(i).pstruct);
     mk.Display = sprintf(['%s\ncolor(''black'');\n' ...
         'for k = 1:numel(pl_in), port_label(''input'',k,pl_in{k}); end\n' ...
         'for k = 1:numel(pl_out), port_label(''output'',k,pl_out{k}); end'], B(i).icon);
@@ -132,7 +132,7 @@ uses = @(n) ~isempty(regexp(txt, ['\<' n '\>'], 'once'));
 dd = {'IN','Input','boolean'; 'R','Input','boolean'; 'PT','Input','Inherit: Same as Simulink'
       'PT_off','Input','Inherit: Same as Simulink'; 'Q','Output','boolean'; 'ET','Output','type(PT)'
       'inc','Local','type(PT)'; 'unlocked','Local','boolean'; 'DT','Parameter','type(PT)'
-      'IC0','Parameter','boolean'; 'SL0','Parameter','boolean'};
+      'IC0','Parameter','boolean'; 'SL0','Parameter','boolean'; 'ETM','Parameter','type(PT)'};
 if numel(M) > 1, dd(end+1,:) = {'TMode','Parameter','Enum: TimerMode'}; end
 for k = 1:size(dd,1)
     if ~any(strcmp(dd{k,1},{'IN','R','PT','Q','ET','IC0','TMode'})) && ~uses(dd{k,1}), continue; end
@@ -260,7 +260,7 @@ end
 % ====================================================================== tables
 function M = timer_modes()
 % name, superstate actions, substates {name, entry}, init, transitions {src dst label} by priority
-std = sprintf('en: ET = 0;\ndu: ET = ET + inc;');
+std = sprintf('en: ET = 0;\ndu: ET = ET + min(inc, ETM - ET);');   % ETM = type max: ET saturates without an overflow
 M = struct('name',{},'en',{},'states',{},'init',{},'tr',{});
 M(end+1) = struct('name','TON','en',std, 'states',{{ ...
     'Idle','en: Q = false; ET = 0; inc = 0;'; 'Timing','en: Q = false; inc = DT;'; 'On','en: Q = true; inc = 0;'}}, ...
@@ -297,7 +297,7 @@ M(end+1) = struct('name','BLINK','en',std, 'states',{{ ...
     'init','Idle', 'tr',{{ 'Idle','On','[IN]'; 'On','Idle','[!IN]'; 'On','Off','[ET >= PT]'
     'Off','Idle','[!IN]'; 'Off','On','[ET >= PT_off]'}});
 M(end+1) = struct('name','MINONOFF', ...      % ET = time since the last switch (or power-up)
-    'en',sprintf('en: ET = 0; unlocked = !SL0;\ndu: ET = ET + DT;'), 'states',{{ ...
+    'en',sprintf('en: ET = 0; unlocked = !SL0;\ndu: ET = ET + min(DT, ETM - ET);'), 'states',{{ ...
     'Off','en: Q = false;'; 'On','en: Q = true;'}}, ...
     'init',{{'IC0','On','Off'}}, 'tr',{{ ...
     'Off','On',sprintf('[IN && (unlocked || ET >= PT_off)]\n{ET = 0; unlocked = false;}')

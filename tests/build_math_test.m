@@ -66,6 +66,10 @@ T = { % instance  block                     inputs              outputs        m
     'E2U'      'lib_math/Exp2U32'        {'ex_u'}            {'y'}          {'Method', M20}
     'EX'       'lib_math/Exp'            {'ex_x'}            {'m','e'}      {'Method', M20}
     'EXU'      'lib_math/ExpU32'         {'ex_x'}            {'exp'}        {}
+    'E2_20'    'lib_math/Exp2'           {'ex_u'}            {'m','e'}      {'Method', M20}
+    'E2U_12'   'lib_math/Exp2U32'        {'ex_u'}            {'y'}          {}
+    'EX_12'    'lib_math/Exp'            {'ex_x'}            {'m','e'}      {}
+    'EXU_20'   'lib_math/ExpU32'         {'ex_x'}            {'exp'}        {'Method', M20}
     'TAN'      'lib_math/Tan'            {'phi'}             {'tan'}        {}
     'AS'       'lib_math/Asin'           {'as_x'}            {'rad'}        {}
     'AC'       'lib_math/Acos'           {'as_x'}            {'rad'}        {}};
@@ -134,6 +138,20 @@ zy = exp_dec(XE, 12, 45426, 'u32'); Z('y_EXU_exp') = zy;
 rf = exp(XE * 1e-4) * 1e4; ok = rf < 2^32 - 1;
 ee = max(abs(double(zy(ok)) - rf(ok)) - 1.2e-5 * rf(ok));
 assert(ee <= 0.6 && all(zy(~ok) == intmax('uint32')), 'ExpU32: %.3f', ee); fprintf('EXU: max error %.3f LSB + 1.2e-5 relative\n', ee);
+% the other method of each exp wrapper (12 steps + 1 multiply <-> 20 steps)
+[mq, ex] = exp2_q30(U < 0, abs(int64(U)), 20, 0); [zm, ze] = to_mant(mq, ex, false); Z('y_E2_20_m') = zm; Z('y_E2_20_e') = ze;
+ok = ~(ze == 32767 & zm == 65535 & double(U) / 65536 > 32767);
+me = max(abs(double(zm(ok)) - 2.^(15 + double(U(ok)) / 65536 - double(ze(ok)))));
+assert(me <= 0.8, 'Exp2 (20 steps): %.3f', me); fprintf('E2_20: max error %.3f mantissa LSB (Q15)\n', me);
+[mq, ex] = exp2_q30(U < 0, abs(int64(U)), 12, 45426); zy = to_u32(mq, ex - 14); Z('y_E2U_12_y') = zy;
+rf = 2.^(double(U) / 65536) * 65536; ok = rf < 2^32 - 1; ee = max(abs(double(zy(ok)) - rf(ok)) - 8e-6 * rf(ok));
+assert(ee <= 0.6 && all(zy(~ok) == intmax('uint32')), 'Exp2U32 (12 steps): %.3f', ee); fprintf('E2U_12: max error %.3f LSB + 8e-6 relative\n', ee);
+[zm, ze] = exp_dec(XE, 12, 45426, 'mant'); Z('y_EX_12_m') = zm; Z('y_EX_12_e') = ze;
+ok = abs(XE) < 2e8; me = max(abs(double(zm(ok)) - 2.^(15 + XE(ok) * 1e-4 / log(2) - double(ze(ok)))));
+assert(me <= 1.2, 'Exp (12 steps): %.3f', me); fprintf('EX_12: max error %.3f mantissa LSB (Q15)\n', me);
+zy = exp_dec(XE, 20, 0, 'u32'); Z('y_EXU_20_exp') = zy;
+rf = exp(XE * 1e-4) * 1e4; ok = rf < 2^32 - 1; ee = max(abs(double(zy(ok)) - rf(ok)) - 1.2e-5 * rf(ok));
+assert(ee <= 0.6 && all(zy(~ok) == intmax('uint32')), 'ExpU32 (20 steps): %.3f', ee); fprintf('EXU_20: max error %.3f LSB + 1.2e-5 relative\n', ee);
 zt = tan_dec(PHI); Z('y_TAN_tan') = zt; tr = tan(2*pi*double(PHI)/65536); ok = mod(double(PHI), 32768) ~= 16384;
 et = max((abs(double(zt(ok)) - tr(ok) * 1e4) - 0.6) ./ (1e4 * (1 + tr(ok).^2)));
 assert(et <= 3e-5 && zt(16385) == intmax('int32') && zt(49153) == -intmax('int32'), 'Tan: %.3g', et);

@@ -1,7 +1,7 @@
 %BUILD_LIB_SIGNAL Build lib/lib_signal.slx (signal conditioning and control) and its "Signal"
 % entry in lib.slx. Re-run after changing a block (deletes and recreates lib_signal).
 %   Lookup1D, Lookup2D, LinearScale, PI,
-%   LimitedIntegrator                                : MATLAB Function core (int32 / uint32, element-wise)
+%   LimitedIntegrator, SignalQualifier               : MATLAB Function core (int32 / uint32, element-wise)
 %   LowPassPT1, RateLimiter, MovingAverage,
 %   RangeCheck, GradientCheck                         : blocks only
 % Blocks with a TaskRate run at it (input ports and states have SampleTime = TaskRate), like the
@@ -217,7 +217,38 @@ nl(b,'A_prev/1','int_core/3','A_prev'); nl(b,'int_core/1','y_type/1',''); nl(b,'
 nl(b,'y_type/1','y/1','y');
 note(b, 'u (type T), R (boolean)', get_param(b,'Description'), 'y (type Ty)');
 
-mab_attributes(L, strcat([L '/'], {'LowPassPT1','RateLimiter','MovingAverage','Lookup1D','Lookup2D','LinearScale','RangeCheck','GradientCheck','PI','LimitedIntegrator'}), [2.0 2.0], ...   % MAB layout (jc_0903) + block settings
+% ---- SignalQualifier (MATLAB Function: freshness, last-valid hold, substitution, SigQual)
+b = mk(L, 'SignalQualifier', [X(3) 300], ['Signal freshness and qualified-value selection. A step is good when fresh ' ...
+    '(a new sample arrived, even with an unchanged value) AND ok (plausible, e.g. not RangeCheck fault). Good: age = 0, ' ...
+    'y = u, q = VALID. Otherwise age counts task steps since the last good sample (saturates at 65535) and q = ' ...
+    'NOT_AVAILABLE (y = Subst) before the first good sample, VALID (y = last good value) while age <= Timeout, ' ...
+    'SUBSTITUTED (y = last good value held) while age <= Timeout + Hold, then INVALID (y = Subst). The next good ' ...
+    'sample recovers to VALID at once. Timeout, Hold rounded up to whole task steps from their physical value.'], ...
+    [T; {'Timeout','edit','Timeout [s]: max. age of a VALID value (> 0)','0.1',[]}; ...
+     {'Hold','edit','Hold [s]: last good value held after the timeout (>= 0)','0.5',[]}; ...
+     {'Subst','edit','Substitute value (startup, after the hold)','0',[]}; TR], {'TOT','TOH','SUBST'}, ...
+    sprintf(['port_label(''input'',1,''u''); port_label(''input'',2,''fresh''); port_label(''input'',3,''ok'');\n' ...
+    'port_label(''output'',1,''y''); port_label(''output'',2,''q''); port_label(''output'',3,''age'');']));
+put(b, 'simulink/Sources/In1', 'u', [20 63 50 77], 'SampleTime','TaskRate'); siconv(b, 'u_si', [90 55 150 85]);
+put(b, 'simulink/Sources/In1', 'fresh', [20 123 50 137], 'OutDataTypeStr','boolean', 'Port','2', 'SampleTime','TaskRate');
+put(b, 'simulink/Sources/In1', 'ok', [20 163 50 177], 'OutDataTypeStr','boolean', 'Port','3', 'SampleTime','TaskRate');
+udelay(b, 'held_prev', [120 220 160 250], '0', 'TaskRate');
+udelay(b, 'seen_prev', [120 270 160 300], 'false', 'TaskRate');
+udelay(b, 'age_prev', [120 320 160 350], '65535', 'TaskRate');
+core(b, 'qual_core', [220 50 340 350], qual_code(), ...
+    {'y','int32';'q','Enum: SigQual';'age','uint16';'held','int32';'seen','boolean'}, ...
+    {'TOT','uint16';'TOH','uint16';'SUBST','int32'});
+outconv(b, [400 65 460 95]); put(b, 'simulink/Sinks/Out1', 'y', [520 73 550 87]);
+put(b, 'simulink/Sinks/Out1', 'q', [520 133 550 147], 'Port','2');
+put(b, 'simulink/Sinks/Out1', 'age', [520 193 550 207], 'Port','3');
+nl(b,'u/1','u_si/1','u'); nl(b,'u_si/1','qual_core/1','u_si'); nl(b,'fresh/1','qual_core/2','fresh');
+nl(b,'ok/1','qual_core/3','ok'); nl(b,'held_prev/1','qual_core/4','held_prev'); nl(b,'seen_prev/1','qual_core/5','seen_prev');
+nl(b,'age_prev/1','qual_core/6','age_prev'); nl(b,'qual_core/1','y_type/1',''); nl(b,'y_type/1','y/1','y');
+nl(b,'qual_core/2','q/1',''); nl(b,'qual_core/3','age/1',''); nl(b,'qual_core/3','age_prev/1','');
+nl(b,'qual_core/4','held_prev/1',''); nl(b,'qual_core/5','seen_prev/1','');
+note(b, 'u (type T), fresh (boolean), ok (boolean)', get_param(b,'Description'), 'y (type T), q (SigQual), age (uint16, task steps)');
+
+mab_attributes(L, strcat([L '/'], {'LowPassPT1','RateLimiter','MovingAverage','Lookup1D','Lookup2D','LinearScale','RangeCheck','GradientCheck','PI','LimitedIntegrator','SignalQualifier'}), [2.0 2.0], ...   % MAB layout (jc_0903) + block settings
     {'RangeCheck','u/1','select/3'; 'RangeCheck','u/1','above/1'; 'RangeCheck','out_of_range/1','fault/1'; 'RateLimiter','y_prev/1','y_next/2'});
 set_param(L,'Lock','on'); save_system(L, f); addFile(proj, f);
 
@@ -226,10 +257,10 @@ load_system('lib'); set_param('lib','Lock','off');
 e = 'lib/Signal'; if getSimulinkBlockHandle(e) > 0, delete_block(e); end
 add_block('built-in/Subsystem', e, 'Position',[960 60 1080 140], 'OpenFcn', L, ...
     'Description',['Opens lib_signal: LowPassPT1, RateLimiter, MovingAverage, Lookup1D, Lookup2D, LinearScale, RangeCheck, ' ...
-    'GradientCheck, PI, LimitedIntegrator (8/16-bit integer / fixed point, int32 stored-integer math).']);
+    'GradientCheck, PI, LimitedIntegrator, SignalQualifier (8/16-bit integer / fixed point, int32 stored-integer math).']);
 mk2 = Simulink.Mask.create(e); mk2.Display = 'disp(''Signal\nfilter, lookup\nchecks, PI'')';
 set_param('lib','Lock','on'); save_system('lib');
-fprintf('%s: 10 blocks\n', L);
+fprintf('%s: 11 blocks\n', L);
 
 % ======================================================================
 function b = mk(L, name, xy, desc, prm, vars, disp_)
@@ -612,4 +643,72 @@ s = strjoin([{
 '    A(i) = a;'
 'end'
 'end'}; rdiv_code()], newline);
+end
+
+function s = qual_code()
+s = strjoin({
+'function [y, q, age, held, seen] = qual_core(u, fresh, ok, held_prev, seen_prev, age_prev, TOT, TOH, SUBST)'
+'%#codegen'
+'% Overview        : signal freshness and qualified-value selection, element-wise (fresh and ok'
+'%                   scalar or one per element, both the same width).'
+'% Processing      : good = fresh AND ok: age = 0, held = u, seen. Else age + 1 (saturates at'
+'%                   65535), held and seen kept. Not seen: y = SUBST, NOT_AVAILABLE; age <= TOT:'
+'%                   y = held, VALID; age <= TOH: y = held, SUBSTITUTED; else y = SUBST, INVALID.'
+'% Arguments       : u   - input, stored integer(s) as int32'
+'%                   fresh - a new sample arrived, boolean'
+'%                   ok  - the sample is plausible, boolean'
+'%                   held_prev, seen_prev, age_prev - states of the previous step, size of u'
+'%                   TOT - timeout in task steps (parameter, uint16, >= 1)'
+'%                   TOH - timeout + hold in task steps (parameter, uint16, <= 65534)'
+'%                   SUBST - substitute value, stored integer (parameter, int32)'
+'% Return value    : y   - output, stored integer(s) as int32, size of u'
+'%                   q   - signal quality, SigQual, size of u'
+'%                   age - task steps since the last good sample, uint16, size of u'
+'%                   held, seen - states for the next step, size of u'
+'% Change history  : 2026-12-06 first version (lib_signal)'
+'y = u;'
+'q = repmat(SigQual.NOT_AVAILABLE, size(u));'
+'age = zeros(size(u), ''uint16'');'
+'held = u;'
+'seen = false(size(u));'
+'nu = uint32(numel(u));'
+'nf = uint32(numel(fresh));'
+'for i = uint32(1):nu'
+'    ir = i;'
+'    if nf == uint32(1)'
+'        ir = uint32(1);'
+'    end'
+'    good = fresh(ir) && ok(ir);'
+'    if good'
+'        a = uint16(0);'
+'        hv = u(i);'
+'        sv = true;'
+'    else'
+'        a = age_prev(i);'
+'        if a < uint16(65535)'
+'            a = a + uint16(1);'
+'        end'
+'        hv = held_prev(i);'
+'        sv = seen_prev(i);'
+'    end'
+'    if ~sv'
+'        v = SUBST;'
+'        qv = SigQual.NOT_AVAILABLE;'
+'    elseif a <= TOT'
+'        v = hv;'
+'        qv = SigQual.VALID;'
+'    elseif a <= TOH'
+'        v = hv;'
+'        qv = SigQual.SUBSTITUTED;'
+'    else'
+'        v = SUBST;'
+'        qv = SigQual.INVALID;'
+'    end'
+'    y(i) = v;'
+'    q(i) = qv;'
+'    age(i) = a;'
+'    held(i) = hv;'
+'    seen(i) = sv;'
+'end'
+'end'}, newline);
 end

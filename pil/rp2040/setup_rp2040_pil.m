@@ -1,6 +1,7 @@
 function setup_rp2040_pil(varargin)
 %SETUP_RP2040_PIL Build the RP2040 PIL platform and register its toolchain + PIL target.
-%   setup_rp2040_pil            % build into <project>/work/pil_rp2040 (skips the CMake build if done)
+%   setup_rp2040_pil            % build into <project>/work/pil_rp2040 (skips the CMake build if the
+%                               % SDK commit, compiler, MATLAB and platform sources are unchanged: pil_stamp)
 %   setup_rp2040_pil('rebuild') % force the CMake build
 % Needs: Pico SDK (PICO_SDK_PATH, default ~/pico/pico-sdk), arm-none-eabi-gcc (default the
 % PlatformIO toolchain), cmake + make. Produces work/pil_rp2040/libpico_pil.a (Pico SDK runtime,
@@ -14,12 +15,14 @@ gccBin = B.GccBin;
 assert(isfile(fullfile(sdk, 'pico_sdk_init.cmake')), 'Pico SDK not found at %s (set PICO_SDK_PATH)', sdk);
 assert(isfile(fullfile(gccBin, 'arm-none-eabi-gcc')), 'arm-none-eabi-gcc not found in %s', gccBin);
 
-if ~isfile(fullfile(B.Build, 'rtio_echo.elf')) || any(strcmp(varargin, 'rebuild'))
+stamp = pil_stamp(sdk, fullfile(gccBin, 'arm-none-eabi-gcc'), here); sf = fullfile(B.Build, 'pil_stamp.txt');
+if ~isfile(fullfile(B.Build, 'rtio_echo.elf')) || ~isfile(sf) || ~strcmp(strtrim(fileread(sf)), stamp) || any(strcmp(varargin, 'rebuild'))
     cmd = sprintf(['cmake -S "%s" -B "%s" -G "Unix Makefiles" -DPICO_SDK_PATH="%s" ' ...
         '-DPICO_TOOLCHAIN_PATH="%s" -DPICO_BOARD=pico -DPICO_DEFAULT_BOOT_STAGE2=boot2_generic_03h ' ...
         '-DMATLAB_RTIOSTREAM_INCLUDE="%s" && make -C "%s" -j8'], here, B.Build, sdk, fileparts(gccBin), ...
         fullfile(matlabroot, 'toolbox', 'coder', 'rtiostream', 'src'), B.Build);
     [st, out] = system(cmd); assert(st == 0, 'Pico SDK build failed:\n%s', out);
+    writelines(stamp, sf);                                           % SDK / compiler / sources of this build
 end
 
 % SDK link line of rtio_echo: everything but the program's own objects / output -> flags;

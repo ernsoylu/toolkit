@@ -5,7 +5,7 @@
 % Re-run after changing a timer block (deletes and recreates everything).
 
 proj = currentProject; td = fullfile(char(proj.RootFolder),'tests');
-mdl = 'timers_test'; Ts = 0.01; N = 800;
+mdl = 'timers_test'; Ts = 0.01; N0 = 800; NT = 65610; N = N0 + NT;   % random part + long-hold tail
 prm = containers.Map({'TIMER_PT_TEST','TIMER_TS_TEST'}, {0.07, 0.02});   % test Simulink.Parameters
 T = { % instance  block       parameters                                       R  PTin ET  oracle mode
     'TON_a'     'TON'       {'PT','0.05'}                                      1  0  1  'TON'
@@ -16,6 +16,9 @@ T = { % instance  block       parameters                                       R
     'TON_u16'   'TON'       {'PT','0.07','WordLength','16'}                    0  0  1  'TON'
     'TON_cal'   'TON'       {'PT','TIMER_PT_TEST'}                             0  0  1  'TON'
     'TON_tsp'   'TON'       {'PT','0.04','TaskRate','TIMER_TS_TEST'}           0  0  1  'TON'
+    'TON_4ms'   'TON'       {'PT','0.004'}                                     0  0  1  'TON'
+    'TON_14ms'  'TON'       {'PT','0.014'}                                     0  0  1  'TON'
+    'TON_max'   'TON'       {'PT','655.33','TaskRate','0.02','WordLength','16'} 0 0  1  'TON'
     'TOF_a'     'TOF'       {'PT','0.05'}                                      1  0  1  'TOF'
     'TOF_in'    'TOF'       {}                                                 0  1  1  'TOF'
     'TP_a'      'TP'        {'PT','0.05'}                                      1  0  1  'TP'
@@ -37,6 +40,7 @@ T = { % instance  block       parameters                                       R
     'TOF_u16'   'TOF'       {'PT','0.05','WordLength','16'}                    1  0  1  'TOF'
     'TP_u16'    'TP'        {'PT','0.05','WordLength','16'}                    0  0  1  'TP'
     'TONR_u16'  'TONR'      {'PT','0.1','WordLength','16'}                     1  0  1  'TONR'
+    'DEB_14ms'  'Debounce'  {'PT','0.004','PT_off','0.014'}                    0  0  1  'DEB'
     'DEB_u16'   'Debounce'  {'PT','0.03','PT_off','0.05','WordLength','16'}    0  0  1  'DEB'
     'BLINK_u16' 'Blinker'   {'PT','0.03','PT_off','0.02','WordLength','16'}    0  0  1  'BLINK'
     'MOO_u16'   'MinOnOff'  {'PT','0.05','PT_off','0.04','WordLength','16'}    0  0  1  'MINONOFF'
@@ -46,13 +50,16 @@ T = { % instance  block       parameters                                       R
 % ---- inputs (all at 0.01 s; PT/PT_off in TimeScal0p01_u32 stored units)
 % IN: high at t = 0, runs of 1..8 steps, then long holds, then random runs of 1..15 steps.
 % R: rare single and multi-step pulses. PT/PT_off: steps between 0 and 0.12 s every 3..40 steps.
+% Tail (NT steps): IN high for 656 s, then low: u16 ET saturates at 655.35 s without an overflow
+% diagnostic (MinOnOff counts through the whole dwell), TON_max expires, MinOnOff still switches off.
 rng(2026);
 runs = [1 1 2 1 3 2 4 3 5 4 6 5 7 6 8 3 1 1 1 1 2 2 10 12 15 20 25 30 2 1];
-while sum(runs) < N, runs(end+1) = randi(15); end %#ok<SAGROW>
-IN = logical(repelem(mod(0:numel(runs)-1,2) == 0, runs))'; IN = IN(1:N);
-R = false(N,1); R([150 151 300 450:453 620]) = true; R = R | rand(N,1) < 0.01;
+while sum(runs) < N0, runs(end+1) = randi(15); end %#ok<SAGROW>
+IN = logical(repelem(mod(0:numel(runs)-1,2) == 0, runs))'; IN = [IN(1:N0); true(NT-10,1); false(10,1)];
+R = false(N0,1); R([150 151 300 450:453 620]) = true; R = [R | rand(N0,1) < 0.01; false(NT,1)];
 lv = [0 1 2 3 5 8 12]; pts = @(first) [first; repelem(lv(randi(numel(lv), 60, 1))', randi([3 40], 60, 1))];
-PTin = pts(repmat(5,20,1)); PTin = uint32(PTin(1:N)); PToffin = pts(repmat(3,15,1)); PToffin = uint32(PToffin(1:N));
+hold_ = @(x) uint32([x(1:N0); repmat(x(N0), NT, 1)]);
+PTin = hold_(pts(repmat(5,20,1))); PToffin = hold_(pts(repmat(3,15,1)));
 t = (0:N-1)'*Ts;
 
 % ---- test parameters in toolkit_test.sldd (TaskRate and PT given as Simulink.Parameter)
@@ -111,7 +118,9 @@ for i = 1:size(T,1)
     ts = num(q.TaskRate); ms = round(ts*1000);
     if mod(ms,100) == 0, r = 0.1; elseif mod(ms,10) == 0, r = 0.01; else, r = 0.001; end
     stp = round(ts/Ts); kk = 1:stp:N;
-    if ptIn, P = PTin(kk); Poff = PToffin(kk); else, P = round(num(q.PT)/r); Poff = round(num(q.PT_off)/r); end
+    % parameter presets: expiry from the physical time, rounded up to whole task steps
+    ticks = @(v) ceil(round(v/ts*1e6)/1e6)*round(ts/r);
+    if ptIn, P = PTin(kk); Poff = PToffin(kk); else, P = ticks(num(q.PT)); Poff = ticks(num(q.PT_off)); end
     [Qz, Ez] = timer_oracle(mode, IN(kk), R(kk) & (useR || strcmp(blk,'TONR')), P, Poff, ...
         round(ts/r), num(q.IC), strcmp(q.StartLocked,'on'), 2^str2double(q.WordLength) - 1);
     Z(['y_' nm '_Q']) = Qz; if useET, Z(['y_' nm '_ET']) = Ez; end

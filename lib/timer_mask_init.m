@@ -1,11 +1,12 @@
-function [TMode, DT, TaskTs, IC0, SL0, pl_in, pl_out] = timer_mask_init(blk, p)
+function [TMode, DT, TaskTs, IC0, SL0, pl_in, pl_out, ETM] = timer_mask_init(blk, p)
 %TIMER_MASK_INIT Shared mask initialization of the lib_timers blocks.
 %   Checks the parameters, picks the time type from TaskRate, sets the PT/PT_off port
 %   types and shows/hides the optional ports (R, PT, PT_off inputs; ET output).
 %   p fields: Mode (TimerMode literal), TaskRate, WordLength ('16'|'32'), PTSource
 %   ('Parameter'|'Input port'), PT, ShowR, ShowET and, where the block has them:
 %   PT_off, IC, StartLocked, Retriggerable.
-%   Returns the TimerChart parameters (TMode, DT, TaskTs, IC0, SL0) and the port labels.
+%   Returns the TimerChart parameters (TMode, DT, TaskTs, IC0, SL0, ETM = time type max) and
+%   the port labels.
 d = struct('PT_off',0,'IC',0,'StartLocked','off','Retriggerable','off');
 for f = fieldnames(d)', if ~isfield(p,f{1}), p.(f{1}) = d.(f{1}); end, end
 if strcmp(p.Mode,'TP') && strcmp(p.Retriggerable,'on'), p.Mode = 'TPR'; end
@@ -19,15 +20,16 @@ ms = round(ms);
 if mod(ms,100) == 0, res = '0p1'; r = 0.1; elseif mod(ms,10) == 0, res = '0p01'; r = 0.01;
 else, res = '0p001'; r = 0.001; end
 tt   = sprintf('TimeScal%s_u%s', res, p.WordLength);
-tmax = (2^str2double(p.WordLength) - 1)*r;
+tmax = (2^str2double(p.WordLength) - 1)*r; ETM = tmax;
 TMode = TimerMode.(p.Mode); DT = TaskTs;
 IC0 = logical(val(p.IC)) && any(strcmp(p.Mode,{'DEB','MINONOFF'}));   % initial Q
 SL0 = strcmp(p.StartLocked,'on');
 usesOff = any(strcmp(p.Mode, {'DEB','BLINK','MINONOFF'}));
 isPar   = strcmp(p.PTSource,'Parameter');
+exPT = 'PT'; exOff = 'PT_off';
 if isPar
-    chk(blk,'PT',val(p.PT),TaskTs,r,tmax,tt);
-    if usesOff, chk(blk,'PT_off',val(p.PT_off),TaskTs,r,tmax,tt); end
+    exPT = chk(blk,'PT',val(p.PT),TaskTs,r,tmax,tt);
+    if usesOff, exOff = chk(blk,'PT_off',val(p.PT_off),TaskTs,r,tmax,tt); end
 end
 
 % ---- port labels
@@ -40,10 +42,10 @@ pl_out = {'Q'}; if showET, pl_out{end+1} = 'ET'; end
 bd = bdroot(blk);
 if strcmp(get_param(bd,'BlockDiagramType'),'library') && strcmp(get_param(bd,'Lock'),'on'), return; end
 put(blk,'R',      ifc(showR,'Inport','Constant'), 'TimerChart/2', {'Value','false','OutDataTypeStr','boolean'});
-put(blk,'PT',     ifc(isPar,'Constant','Inport'), 'TimerChart/3', {'Value','PT','OutDataTypeStr',tt});
+put(blk,'PT',     ifc(isPar,'Constant','Inport'), 'TimerChart/3', {'Value',exPT,'OutDataTypeStr',tt});
 if getSimulinkBlockHandle([blk '/PT_off']) > 0             % only blocks whose chart has PT_off
     put(blk,'PT_off', ifc(usesOff && ~isPar,'Inport','Constant'), 'TimerChart/4', ...
-        {'Value',ifc(usesOff,'PT_off','0'),'OutDataTypeStr',tt});
+        {'Value',ifc(usesOff,exOff,'0'),'OutDataTypeStr',tt});
 end
 put(blk,'ET',     ifc(showET,'Outport','Terminator'), 'TimerChart/2', {});
 n = 1;
@@ -75,15 +77,22 @@ for k = 1:2:numel(prm)
 end
 end
 
-function chk(blk, nm, v, TaskTs, r, tmax, tt)
+function ex = chk(blk, nm, v, TaskTs, r, tmax, tt)
+% returns the Constant value: the parameter name if exact (stays tunable), else the preset
+% rounded up to whole task steps from the physical value (rounding to the storage step
+% first would round 0.004 s down to 0 at r = 0.01)
 if ~(isscalar(v) && v >= 0 && v <= tmax)
     error('lib_timers:PTRange','%s: %s = %g s is outside 0..%g s (%s).', blk, nm, v, tmax, tt);
 end
-pu = round(v/r); du = round(TaskTs/r);
-if abs(v/r - pu) > 1e-9*max(1,pu) || mod(pu, du) ~= 0
-    warning('lib_timers:PTRounded', ['%s: %s = %g s is not a multiple of TaskRate %g s; ' ...
-        'the timer expires at the next task step, after %g s.'], blk, nm, v, TaskTs, ceil(pu/du)*du*r);
+du = round(TaskTs/r); s = v/TaskTs; n = round(s);
+if abs(s - n) <= 1e-9*max(1,n), ex = nm; return; end
+n = ceil(s); eff = n*du*r;
+if n*du > round(tmax/r)
+    error('lib_timers:PTRange','%s: %s = %g s rounds up to %g s, outside 0..%g s (%s).', blk, nm, v, eff, tmax, tt);
 end
+ex = sprintf('%d*%s', n*du, num2str(r));
+warning('lib_timers:PTRounded', ['%s: %s = %g s is not a multiple of TaskRate %g s; ' ...
+    'the timer expires at the next task step, after %g s.'], blk, nm, v, TaskTs, eff);
 end
 
 function x = val(x)

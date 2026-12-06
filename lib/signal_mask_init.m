@@ -84,6 +84,14 @@ switch kind
         chk(ic >= lo && ic <= hi, blk, 'IC must lie in [Lo, Hi].');
         c.AMIN = lo * int32(c.KD); c.AMAX = hi * int32(c.KD); c.AIC = ic * int32(c.KD);
         settype(blk, {'u', 'y_type'}, {t.name, ty.name});
+    case 'SignalQualifier'
+        t = typ(p.T, blk); ts = rate(p.TaskRate, blk);
+        chk(isscalar(p.Timeout) && p.Timeout > 0, blk, 'Timeout must be a scalar > 0.');
+        chk(isscalar(p.Hold) && p.Hold >= 0, blk, 'Hold must be a scalar >= 0.');
+        to = steps(p.Timeout, ts); toh = to + steps(p.Hold, ts);  % rounded up from the physical time
+        chk(toh <= 65534, blk, sprintf('(Timeout + Hold) / TaskRate must be <= 65534 steps (is %d).', toh));
+        c.TOT = uint16(to); c.TOH = uint16(toh); c.SUBST = int32(si(p.Subst, t, 'Subst', blk));
+        settype(blk, {'u', 'y_type'}, t.name);
     otherwise
         error('lib_signal:kind', 'Unknown block kind %s.', kind);
 end
@@ -125,6 +133,11 @@ function ts = rate(ts, blk)
 chk(isscalar(ts) && ts > 0, blk, 'TaskRate must be a scalar > 0.');
 end
 
+function n = steps(x, ts)
+% time [s] -> whole task steps, rounded up (an exact multiple, within 1e-6 steps, is not rounded up)
+n = ceil(round(x / ts * 1e6) / 1e6);
+end
+
 function n = per_step(r, ts, t, what, blk)
 % rate [unit/s] -> stored integers per step (rounded, >= 1)
 chk(isscalar(r) && r > 0, blk, sprintf('%s must be a scalar > 0.', what));
@@ -149,7 +162,15 @@ function [n, d] = ratlim(g, nmax, dmax, what, blk)
 h = [0 1]; k = [1 0]; x = g; n = 0; d = 1;
 for it = 1:40
     a = floor(x); hn = a * h(2) + h(1); kn = a * k(2) + k(1);
-    if hn > nmax || kn > dmax, break; end
+    if hn > nmax || kn > dmax
+        % next convergent too large: best semiconvergent (a' < a) within the limits, if closer
+        ap = min(floor((nmax - h(1)) / h(2)), floor((dmax - k(1)) / k(2)));   % h(2) = 0: Inf
+        if ap >= 1
+            hs = ap * h(2) + h(1); ks = ap * k(2) + k(1);
+            if abs(hs/ks - g) < abs(n/d - g), n = hs; d = ks; end
+        end
+        break;
+    end
     n = hn; d = kn; h = [h(2) hn]; k = [k(2) kn];
     if x == a || abs(n/d - g) <= 1e-12 * g, break; end
     x = 1 / (x - a);

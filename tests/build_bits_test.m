@@ -19,11 +19,15 @@ S16 = typecast(pat(16,N,5), 'int16'); S32 = typecast(pat(32,N,6), 'int32');
 C16 = pat(16,N,8); C16(rand(N,1) > 0.15) = 0;                      % sparse clear requests
 C8 = pat(8,N,9); C8(rand(N,1) > 0.15) = 0; C32 = pat(32,N,10); C32(rand(N,1) > 0.15) = 0;
 [CNT, RX] = alive_stream(N, 14);                                    % received alive counter (Max 14)
+F12 = cell2mat(arrayfun(@(k) pat(8,N,20+k), 0:11, 'UniformOutput', false));   % CAN FD frames
+F64 = cell2mat(arrayfun(@(k) pat(8,N,40+k), 0:63, 'UniformOutput', false));
+X12 = pat(16,N,11); F64(1,63:64) = [5 0]; X12(1) = 0xABC;          % hand vector, see CP_fd64_i
 t = (0:N-1)'*Ts;
 src = struct('bits',{{'boolean',BITS}}, 'w32',{{'IntScal_u32',W32}}, 'w16',{{'IntScal_u16',W16}}, ...
              'w8',{{'IntScal_u8',W8}}, 'b8',{{'IntScal_u8',B8}}, 'h16',{{'IntScal_u16',H16}}, ...
              'f8',{{'IntScal_u8',F8}}, 's16',{{'IntScal_s16',S16}}, 's32',{{'IntScal_s32',S32}}, ...
-             'c16',{{'IntScal_u16',C16}}, 'c8',{{'IntScal_u8',C8}}, 'c32',{{'IntScal_u32',C32}}, 'cnt',{{'IntScal_u8',CNT}}, 'rx',{{'boolean',RX}});
+             'c16',{{'IntScal_u16',C16}}, 'c8',{{'IntScal_u8',C8}}, 'c32',{{'IntScal_u32',C32}}, 'cnt',{{'IntScal_u8',CNT}}, 'rx',{{'boolean',RX}}, ...
+             'f12',{{'IntScal_u8',F12}}, 'f64',{{'IntScal_u8',F64}}, 'x12',{{'IntScal_u16',X12}});
 
 T = { % instance  block                       params                                                            port sources      post
     'P32'      'lib_bits/BitPack'          {'WordLength','32','NumBits','32'}                                     {'bits(1:32)'}     ''
@@ -64,6 +68,15 @@ T = { % instance  block                       params                            
     'CP_i'     'lib_can/CanSignalPack'     {'StartBit','12','Length','12'}                                        {'f8','w16'}       ''
     'CP_ms'    'lib_can/CanSignalPack'     {'StartBit','21','Length','13','ByteOrder','Motorola','Signed','on'}   {'f8','s16'}       ''
     'CP_m32'   'lib_can/CanSignalPack'     {'StartBit','39','Length','32','ByteOrder','Motorola','Signed','on'}   {'f8','s32'}       ''
+    % CAN FD: 12 / 64-byte frames, fields ending at the last legal bit (Intel: top bit; Motorola: LSB of the last byte)
+    'CU_fd12_i' 'lib_can/CanSignalUnpack'  {'FrameBytes','12','StartBit','84','Length','12'}                    {'f12'}            ''
+    'CU_fd12_m' 'lib_can/CanSignalUnpack'  {'FrameBytes','12','StartBit','79','Length','24','ByteOrder','Motorola','Signed','on'} {'f12'} ''
+    'CP_fd12_i' 'lib_can/CanSignalPack'    {'FrameBytes','12','StartBit','84','Length','12'}                    {'f12','x12'}      ''
+    'CP_fd12_m' 'lib_can/CanSignalPack'    {'FrameBytes','12','StartBit','79','Length','24','ByteOrder','Motorola','Signed','on'} {'f12','s32'} ''
+    'CU_fd64_i' 'lib_can/CanSignalUnpack'  {'FrameBytes','64','StartBit','500','Length','12'}                   {'f64'}            ''
+    'CU_fd64_m' 'lib_can/CanSignalUnpack'  {'FrameBytes','64','StartBit','495','Length','24','ByteOrder','Motorola'} {'f64'}     ''
+    'CP_fd64_i' 'lib_can/CanSignalPack'    {'FrameBytes','64','StartBit','500','Length','12'}                   {'f64','x12'}      ''
+    'CP_fd64_m' 'lib_can/CanSignalPack'    {'FrameBytes','64','StartBit','495','Length','24','ByteOrder','Motorola'} {'f64','w32'} ''
     'C8'       'lib_can/Crc8'              {}                                                                     {'f8'}             ''
     'C8_h2f'   'lib_can/Crc8'              {'Polynomial','8H2F (0x2F)'}                                           {'b8'}             ''
     'C8_0'     'lib_can/Crc8'              {'StartValue','0','XorOut','0'}                                            {'f8'}             ''
@@ -82,6 +95,7 @@ T = { % instance  block                       params                            
     'PC16'     'lib_bits/PopCount'         {'WordLength','16'}                                                    {'w16'}            ''
     'PC8'      'lib_bits/PopCount'         {'WordLength','8'}                                                     {'w8'}             ''
     'PA32'     'lib_bits/Parity'           {'WordLength','32'}                                                    {'w32'}            ''
+    'PA16'     'lib_bits/Parity'           {'WordLength','16'}                                                    {'w16'}            ''
     'PA8'      'lib_bits/Parity'           {'WordLength','8'}                                                     {'w8'}             ''
     'FF32'     'lib_bits/FindFirstSet'     {'WordLength','32'}                                                    {'w32'}            ''
     'FF16'     'lib_bits/FindFirstSet'     {'WordLength','16'}                                                    {'w16'}            ''
@@ -117,6 +131,9 @@ for i = 1:size(T,1)
         add_line(mdl, s, sprintf('%s/%d', nm, k), 'autorouting','on');
     end
     [Z(['y_' nm]), nOut2] = oracle(extractAfter(blk,'/'), struct(prm{:}), X, N);
+    if strcmp(nm,'CP_fd64_i')   % hand vector: 0xABC at Intel 500|12 into a frame ending 05 00 -> C5 AB, rest unchanged
+        z1 = Z(['y_' nm]); assert(isequal(z1(1,63:64), uint8([0xC5 0xAB])) && isequal(z1(1,1:62), F64(1,1:62)), 'CP_fd64_i hand vector');
+    end
     assert(nOut == nOut2, '%s: %d outputs vs oracle %d', nm, nOut, nOut2);
     out_vec(mdl, nm, nOut, ['y_' nm], y0, post);
     y0 = y0 + 90;

@@ -50,3 +50,7 @@ work/codegen_pil_*/
 work/cache_pil_*/
 work/pil_esp8266/
 work/esp8266_py/
+
+# buildtool results (JUnit) and Simulink Coverage data (toolkit_checks_test)
+work/results/
+slcov_output/

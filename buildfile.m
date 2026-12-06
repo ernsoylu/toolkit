@@ -1,0 +1,62 @@
+function plan = buildfile
+%BUILDFILE Build tasks of the toolkit project (run with buildtool from the project root).
+%   buildtool              % = buildtool check: host suite (MIL/SIL) + toolkit_checks, no board
+%   buildtool pil          % the 5 PIL cases on the board selected by TOOLKIT_PIL_TARGET
+%   buildtool regenerate   % rebuild every library and test model (builder order matters)
+% Results (JUnit XML) go to work/results. A failed or incomplete test fails the task.
+plan = buildplan(localfunctions);
+plan.DefaultTasks = "check";
+end
+
+function checkTask(~)
+% Host suite: 14 MIL/SIL cases (no PIL) + toolkit_checks (masks, enums, configs, project, code)
+open_project("None");
+s = testsuite('tests/toolkit_test.mldatx'); s = s(~contains({s.Name}, 'PIL'));
+run_suite([s, testsuite('tests/toolkit_checks_test.m')], "host");
+end
+
+function pilTask(~)
+% PIL cases (tag PIL) on the board selected by TOOLKIT_PIL_TARGET (RP2040 / ESP8266)
+tgt = string(getenv('TOOLKIT_PIL_TARGET'));
+assert(any(tgt == ["RP2040" "ESP8266"]), 'Set TOOLKIT_PIL_TARGET to RP2040 or ESP8266.');
+open_project(tgt);
+s = testsuite('tests/toolkit_test.mldatx'); s = s(contains({s.Name}, 'PIL'));
+[~, sha] = system('git rev-parse --short HEAD');
+run_suite(s, "pil_" + lower(tgt) + "_" + strtrim(string(sha)));
+end
+
+function regenerateTask(~)
+% Rebuild libraries, then test models: CAN before DataTypes (AliveStatus enum)
+open_project("None");
+b = ["script/build_lib_logic.m" "script/build_lib_timers.m" "script/build_lib_bits.m" ...
+     "script/build_lib_can.m" "script/build_lib_math.m" "script/build_lib_signal.m" ...
+     "tests/build_types_test.m" "tests/build_lib_test.m" "tests/build_timers_test.m" ...
+     "tests/build_bits_test.m" "tests/build_math_test.m" "tests/build_signal_test.m" ...
+     "examples/build_temp_control.m"];
+for k = 1:numel(b)
+    fprintf('** %s\n', b(k));
+    try
+        evalin('base', sprintf('run(''%s'');', b(k)));
+        evalin('base', 'clear');                  % no enum values left in the workspace
+    catch me
+        % builders delete their model before saving the new one: git holds the last good copy
+        system('git ls-files --deleted -z | xargs -0 -r git checkout --');
+        rethrow(me);
+    end
+end
+end
+
+function open_project(tgt)
+setenv('TOOLKIT_PIL_TARGET', tgt);                % startup dialog would block a batch run
+try, currentProject; catch, openProject(pwd); end
+end
+
+function run_suite(s, name)
+import matlab.unittest.TestRunner
+import matlab.unittest.plugins.XMLPlugin
+d = fullfile(pwd, 'work', 'results'); if ~isfolder(d), mkdir(d); end
+r = TestRunner.withTextOutput;
+r.addPlugin(XMLPlugin.producingJUnitFormat(fullfile(d, name + ".xml")));
+res = r.run(s); disp(table(res));
+assertSuccess(res);
+end

@@ -7,15 +7,42 @@ check every type against exact math.
 Requires MATLAB/Simulink R2025b with Embedded Coder, Fixed-Point Designer and
 Simulink Test, and a C compiler for SIL (`mex -setup C`).
 
+| Component | Tested with |
+|-----------|-------------|
+| MATLAB / Simulink | R2025b (Stateflow, Fixed-Point Designer, MATLAB Coder, Simulink Coder, Embedded Coder, Simulink Test) |
+| Host C compiler (SIL) | GCC 15.2 (Ubuntu), GNU gmake toolchain |
+| RP2040 PIL | Pico SDK 2.1.1, xPack arm-none-eabi-gcc 12.3.1, CMake 4.2 |
+| ESP8266 PIL | ESP8266_RTOS_SDK v3.4, xtensa-lx106-elf-gcc 8.4.0 (esp-2020r3), Python 3.12 venv |
+
+Changes: `CHANGELOG.md`. Third-party files and SDK licences: `THIRD_PARTY_NOTICES.md`.
+
+## Licence
+
+PolyForm Noncommercial License 1.0.0 (`LICENSE.md`). Use, change and share the toolkit, models
+built with its blocks and the code generated from them for any noncommercial purpose (personal
+use, research, education, charities, public bodies). Commercial use needs a separate licence:
+contact the author. When passing the toolkit on, include `LICENSE.md` with its
+`Required Notice:` line.
+
 ## Layout
 
 ```
 toolkit.prj                 Simulink project (open this first)
+buildfile.m                 buildtool tasks: check (default), pil, regenerate
+.github/workflows/ci.yml    runs buildtool check on push
+examples/
+  temp_control.slx          consumer example: RangeCheck + SignalQualifier + PI heater control (links toolkit.sldd only)
+  build_temp_control.m      regenerates temp_control + its trace and expected outputs (temp_control_io.mat)
+docs/
+  requirements.md           requirement IDs -> block, oracle, test
+  interface_catalogue.md    every public block: description, parameters, ports, tests (script/make_catalogue.m)
+  codegen_evidence.md       build settings, generated-code audit, Model Advisor dispositions
 sldd/
-  datatypes.sldd            873 fixed-point types  -> datatype.h
+  datatypes.sldd            879 fixed-point types  -> datatype.h
   externs.sldd              20 constants           -> externs.h / externs.c
   enums.sldd                5 enumerations         -> enums.h
-  toolkit.sldd              references datatypes + externs + enums
+  toolkit.sldd              references datatypes + externs + enums; strict configuration ToolkitERT
+  enums_manifest.csv        exported enum interface (literal, value, storage type), checked by toolkit_checks_test
 tests/
   toolkit_test.sldd         references toolkit.sldd (used by both test models)
   toolkit_test.slx          arithmetic examples, MIL + SIL harnesses
@@ -38,6 +65,7 @@ tests/
   signal_test.slx           lib_signal blocks on scaled / unsigned / int8 / vector signals, TaskRate 0.02, MIL + SIL harnesses
   build_signal_test.m       regenerates signal_test + input + baseline (integer oracle) + "Signal" suite
   add_pil_case.m            PIL test case + ToolkitERT_PIL configuration set (called by the library builders)
+  toolkit_checks_test.m     mask rejection, enum, configuration, project and generated-code checks
   types_test_key.m          scaling identity (signedness, word length, slope, bias)
 script/
   project_startup.m         project startup: PIL target selection, reloads the coder target registry
@@ -51,6 +79,8 @@ script/
   build_lib_signal.m        recreates lib_signal + its entry in lib.slx
   mab_attributes.m          MAB block settings + layout of the lib_logic / lib_signal block contents
   add_masked_block.m        masked library block helper (build_lib_bits / build_lib_can)
+  pil_stamp.m               fingerprint of a PIL platform build (SDK, compiler, MATLAB, sources)
+  make_catalogue.m          writes docs/interface_catalogue.md from the library masks
 lib/
   lib.slx                   top block library (Library Browser: "toolkit"), opens:
   lib_logic.slx               edge detection, SR latch, hysteresis, fault/up-down counters, toggle, sample-hold, voting, median
@@ -96,7 +126,7 @@ variants only (`_u8 _u16 _u32`); otherwise all six (`_u8 _s8 _u16 _s16 _u32 _s32
 
 | Quantity | Families (unit) |
 |----------|-----------------|
-| Generic | `IntScal` (step 1), `NumScal` (0p1 .. 0p00001) |
+| Generic | `IntScal` (step 1), `NumScal` (0p1 .. 0p000001) |
 | Time | `TimeScal` (s) u |
 | Length | `LenScal` (m, 0p1 .. 0p00001) |
 | Angle | `AngScal` (rad, 0p1 .. 0p00001), `degAngScal` (deg) |
@@ -145,7 +175,7 @@ error is below 1e-4, otherwise 32-bit. A 16-bit constant keeps a 16x16 multiply 
 | `INV_SQRT2` | 0.70710678  | `NumScal0p0001_u16`  | 0.7071       | 9.6e-6     |
 | `LN2`       | 0.69314718  | `NumScal0p0001_u16`  | 0.6931       | 6.8e-5     |
 | `RAD2DEG`   | 57.2957795  | `NumScal0p001_u16`   | 57.296       | 3.8e-6     |
-| `DEG2RAD`   | 0.01745329  | `NumScal0p00001_u16` | 0.01745      | 1.9e-4     |
+| `DEG2RAD`   | 0.01745329  | `NumScal0p000001_u16` | 0.017453    | 1.7e-5     |
 | `SQRT3`     | 1.73205081  | `NumScal0p0001_u16`  | 1.7321       | 2.8e-5     |
 | `INV_SQRT3` | 0.57735027  | `NumScal0p00001_u16` | 0.57735      | 4.7e-7     |
 | `GRAVITY`   | 9.80665     | `NumScal0p001_u16`   | 9.807        | 3.6e-5     |
@@ -178,7 +208,7 @@ Project-specific fault codes belong in their own enum, not in `FaultLevel`.
 ## Arithmetic rules
 
 Tested on the 36 distinct scalings (`IntScal`, `NumScal`), MIL and SIL bit-identical.
-Unit families are aliases of the same scalings, so the same rules apply to all 873
+Unit families are aliases of the same scalings, so the same rules apply to all 879
 types; `types_test_check` fails if any type has a scaling that is not tested.
 
 | Operation | Block setup | Result |
@@ -647,10 +677,16 @@ match the step; the others inherit their sample time. All blocks work element-wi
 | `GradientCheck` | u -> fault | `fault = \|u - u(k-1)\| > MaxRate*TaskRate`, never in the first step | MaxRate [unit/s], TaskRate |
 | `PI` | e, R -> y | `y = sat(Kp*e + I)`, `I = sat(I + Ki*TaskRate*e)` in [YMin, YMax] (anti-windup by clamping), R: I = 0 | T, Ty, Kp, Ki [1/s], TaskRate, YMin, YMax |
 | `LimitedIntegrator` | u, R -> y | `y = sat(y + K*TaskRate*u, Lo, Hi)`, R: y = IC | T, Ty, K [1/s], TaskRate, Lo, Hi, IC |
+| `SignalQualifier` | u, fresh, ok -> y, q, age | good = fresh AND ok: y = u, `VALID`, age 0; else age + 1: `NOT_AVAILABLE` (y = Subst) before the first good sample, `VALID` (last good value) while age <= Timeout, `SUBSTITUTED` (last good value held) while age <= Timeout + Hold, then `INVALID` (y = Subst); recovers on the next good sample | T, Timeout [s], Hold [s], Subst, TaskRate |
 
 - **PI / LimitedIntegrator:** the integrator is exact: `A = sum of e * n` on stored integers (n/d =
   Ki*TaskRate in stored-integer units, n <= 4096, d <= 16384), `I = A / d` rounded, so small
   increments are never lost. Limits: |input| <= 2^16, Kp as n/d with n <= 8192.
+- **SignalQualifier:** `fresh` is an explicit new-sample flag, so repeated identical samples stay
+  `VALID` (Watchdog, by contrast, flags an unchanged value). `ok` is the plausibility, e.g. NOT
+  `RangeCheck` fault. q is `SigQual`; age is in task steps (uint16, 65535 before the first good
+  sample). Timeout and Hold are rounded up to whole task steps; Timeout + Hold <= 65534 steps.
+  Example: `examples/temp_control.slx`.
 - **Fault confirmation:** feed `RangeCheck` / `GradientCheck` faults into `FaultCounter` (lib_logic).
 - **Not done:** 32-bit signals (would need 64-bit products), PID derivative term, binary-search
   lookup (linear search: n - 2 comparisons per step per axis).
@@ -676,22 +712,55 @@ Model Advisor checks (jc_0021, jc_0806, na_0010, hisl_0047/0053/0074/0311/0314,
   off), no shared constants, expression order preserved, MATLAB Function comments on.
 
 The master copy is the `toolkit_test` configuration; every test model copies it when it
-is built. One deliberate exception: `toolkit_test` and `toolkit_types_test` keep
-`IntegerOverflowMsg` and `IntegerSaturationMsg` at `warning`, because their divide-by-zero
-and saturating-arithmetic cases overflow and saturate on purpose. The library test models
+is built. Deliberate exceptions: `toolkit_test` keeps `IntegerOverflowMsg` and
+`IntegerSaturationMsg` at `warning`, because its divide-by-zero and saturating-arithmetic
+cases overflow and saturate on purpose; `toolkit_types_test` keeps overflow at `warning` and
+sets saturation to `none` (its inputs saturate on purpose at the edge values). The library test models
 (`lib_test`, `timers_test`, `bits_test`, `math_test`, `signal_test`) set both back to `error`, so every library block is
 simulated with overflow and saturation as errors. Production models
-should use `error`.
+should use `error`: `toolkit.sldd` holds `ToolkitERT`, the `toolkit_test` settings with both
+diagnostics at `error`. A consumer model that uses `toolkit.sldd` references it:
+
+```matlab
+r = Simulink.ConfigSetRef; r.Name = 'ToolkitERT_ref'; r.SourceName = 'ToolkitERT';
+attachConfigSet(mdl, r); setActiveConfigSet(mdl, 'ToolkitERT_ref');
+```
+
+`tests/toolkit_checks_test.m` (`testDiagnostics`) checks these settings in every test model and
+in each harness copy of its configuration.
 
 ## Running the tests
 
 ```matlab
 openProject('toolkit.prj')
-results = runtests('tests/toolkit_test.mldatx')            % all 19 cases: MIL, SIL, PIL (board of pil_target on USB)
+buildtool                                                  % = buildtool check: 14 MIL/SIL cases + toolkit_checks_test
+buildtool pil                                              % the 6 PIL cases (TOOLKIT_PIL_TARGET = RP2040 / ESP8266)
+buildtool regenerate                                       % rebuild all libraries and test models, in order
+results = runtests('tests/toolkit_test.mldatx')            % all 20 cases: MIL, SIL, PIL (board of pil_target on USB)
 results = run(testsuite('tests/toolkit_test.mldatx').selectIf( ...
     ~matlab.unittest.selectors.HasTag('PIL')))            % without the board: the 14 MIL/SIL cases
-results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % only the 5 PIL cases
+results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % only the 6 PIL cases
+results = runtests('tests/toolkit_checks_test.m')          % masks, enums, configurations, project, generated code
 ```
+
+`buildtool` writes JUnit results to `work/results` and fails on any failed or incomplete test;
+`.github/workflows/ci.yml` runs `buildtool check` on every push (`TOOLKIT_PIL_TARGET=None`).
+`regenerate` restores the last committed models with git if a builder fails (builders delete
+their model before saving the new one).
+
+`toolkit_checks_test` covers what a signal baseline cannot:
+
+| Test | Checks |
+|------|--------|
+| `testLnInputStep`, `testLookupRepeatedBreakpoint`, `testSignalWordLength`, `testSignalGainUnrepresentable`, `testCanFieldPastFrame`, `testTimerPresetRoundsPastMax` | invalid mask configurations fail with the specific error identifier |
+| `testEnumOutputsMatchDictionary` | `toolkit_types_test` has one output per `enums.sldd` enum (stale model) |
+| `testEnumManifest` | `enums.sldd` literals, values and storage type = `sldd/enums_manifest.csv` (versioned C interface: change both together) |
+| `testDiagnostics`, `testStrictConsumerConfig` | overflow / saturation settings of every test model and harness; strict `ToolkitERT` |
+| `testProjectMembership` | project files = git-tracked files, project integrity checks pass |
+| `testQualifierTimes` | SignalQualifier rejects Timeout 0 and Timeout + Hold beyond the uint16 age |
+| `testConsumerExample` | `examples/temp_control` (links only `toolkit.sldd`, strict `ToolkitERT` by reference) equals its saved expected outputs in MIL and SIL |
+| `testTimerCoverage` | decision / condition / MC/DC of the 38 timer charts on the test input stays at or above the floor in `docs/requirements.md` |
+| `testIntegerCode` | generated code of the library test models (and the shared utilities it includes) has no floating type, libm call, `math.h`, 64-bit type or `asr_` helper; comments and strings are stripped first |
 
 | Suite | Test case | Checks |
 |-------|-----------|--------|
@@ -699,17 +768,18 @@ results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % only the 5 PIL
 | Arithmetic | `SIL_vs_MIL_baseline` | generated code vs the same baseline |
 | DataTypes | `MIL_vs_oracle` | `toolkit_types_test` vs exact oracle (`types_test_check`) |
 | DataTypes | `SIL_vs_oracle` | generated code vs exact oracle |
+| DataTypes | `DataTypes_PIL` (tag `PIL`) | generated code on the PIL target board vs the same exact oracle: every scaling, 32-bit decimal multiply (wide intermediate), division incl. negative and zero divisors, cross-family cases, exported constants |
 | Library | `Lib_MIL` | `lib_test` (edge blocks with IC 0/1, SR latch in all dominance/IC variants, Q_not shown and hidden, every logic block, RisingEdge / SRLatch / Counter on vector inputs) vs `lib_test_baseline.mat` (definitions above), zero tolerance |
 | Library | `Lib_SIL` | generated code vs the same baseline |
-| Timers | `Timers_MIL` | `timers_test` (34 instances: every mode, PT literal / `Simulink.Parameter` / input port, TaskRate 0.01/0.02/0.1 and parameter, 16/32-bit time in every mode, IC, start lock, R) vs `timer_oracle`, zero tolerance |
+| Timers | `Timers_MIL` | `timers_test` (38 instances: every mode, PT literal / `Simulink.Parameter` / input port, TaskRate 0.01/0.02/0.1 and parameter, 16/32-bit time in every mode, IC, start lock, R, presets that are not a multiple of TaskRate (4 / 14 ms, PT_off), the largest u16 preset; the input ends with a 656 s hold that runs every u16 ET into saturation) vs `timer_oracle` with expiry from the physical preset, zero tolerance |
 | Timers | `Timers_SIL` | generated code vs the same baseline |
-| Bits | `Bits_MIL` | `bits_test` (60 instances: pack/unpack/join/split in every word length and format with N = 20 and 1, BitWrite, ByteSwap 16/32, StickyFlags 8/16/32, Rotate left/right 8/16/32 by 0 / 3 / 5 / 31, PopCount / Parity / FindFirstSet in every word length, field extract/insert unsigned / signed / 32-bit signed / scaled output, CAN unpack/pack Intel and Motorola, unsigned / signed / 32-bit, Crc8 J1850 / 8H2F / custom start value, Crc16 default / custom, AliveCounter CounterMax 14 / 255 and own sample time 0.02 s, AliveCheck MaxDelta 3 / 1 on a counter stream with gaps, repeats, jumps and out-of-range values; pack -> unpack round trip; inputs 0, max, walking 1/0, alternating, random) vs a bit-by-bit integer oracle, zero tolerance |
+| Bits | `Bits_MIL` | `bits_test` (69 instances: pack/unpack/join/split in every word length and format with N = 20 and 1, BitWrite, ByteSwap 16/32, StickyFlags 8/16/32, Rotate left/right 8/16/32 by 0 / 3 / 5 / 31, PopCount / Parity / FindFirstSet in every word length, field extract/insert unsigned / signed / 32-bit signed / scaled output, CAN unpack/pack Intel and Motorola, unsigned / signed / 32-bit, CAN FD 12 and 64-byte frames up to the last legal bit (hand vector: 0xABC at Intel 500|12 into a frame ending 05 00 gives C5 AB), Crc8 J1850 / 8H2F / custom start value, Crc16 default / custom, AliveCounter CounterMax 14 / 255 and own sample time 0.02 s, AliveCheck MaxDelta 3 / 1 on a counter stream with gaps, repeats, jumps and out-of-range values; pack -> unpack round trip; inputs 0, max, walking 1/0, alternating, random) vs a bit-by-bit integer oracle, zero tolerance |
 | Bits | `Bits_SIL` | generated code vs the same baseline |
-| Math | `Math_MIL` | `math_test` (`SinCosLut`, `SinCosCordic`, `PhaseToAngle` on all 65536 phases, `AngleToPhase` on all 65536 angles, `Atan2Lut` / `Atan2Cordic` on 65536 pairs of `NumScal0p01_s16`: edge cases, every pair in -64..64, random; `SqrtBit` 16-bit on all 65536 values, `SqrtBit` 32-bit / `SqrtLut` / `RsqrtLut` / `RsqrtLutU32` / `Log2` / `Ln` (both methods) on 65536 u32 values: edges, squares and rounding boundaries, random; `Exp2` / `Exp2U32` on edges, every 4th fraction in [-1, 1), clamp boundaries, random; `Exp` / `ExpU32` on edges, the clamps, +-30 dense, full range; `Tan` on all phases; `Asin` / `Acos` on all 65536 `NumScal0p0001_s16` values) vs an int64 oracle (CORDICs with signed values and floor division, table interpolation, exact 1e-4 rounding, integer square root by search, shift-add log/exp with floor division), zero tolerance; the builder also checks the accuracy table above |
+| Math | `Math_MIL` | `math_test` (`SinCosLut`, `SinCosCordic`, `PhaseToAngle` on all 65536 phases, `AngleToPhase` on all 65536 angles, `Atan2Lut` / `Atan2Cordic` on 65536 pairs of `NumScal0p01_s16`: edge cases, every pair in -64..64, random; `SqrtBit` 16-bit on all 65536 values, `SqrtBit` 32-bit / `SqrtLut` / `RsqrtLut` / `RsqrtLutU32` / `Log2` / `Ln` (both methods) on 65536 u32 values: edges, squares and rounding boundaries, random; `Exp2` / `Exp2U32` (both methods each) on edges, every 4th fraction in [-1, 1), clamp boundaries, random; `Exp` / `ExpU32` (both methods each) on edges, the clamps, +-30 dense, full range; `Tan` on all phases; `Asin` / `Acos` on all 65536 `NumScal0p0001_s16` values) vs an int64 oracle (CORDICs with signed values and floor division, table interpolation, exact 1e-4 rounding, integer square root by search, shift-add log/exp with floor division), zero tolerance; the builder also checks the accuracy table above |
 | Math | `Math_SIL` | generated code vs the same baseline |
-| Signal | `Signal_MIL` | `signal_test` (32 outputs: every lib_signal block on `NumScal0p01_s16` and `IntScal_u16` signals, int8 / uint8, width-2 vectors, TaskRate 0.02 on a 0.01 s input, Lookup2D on mixed types; gains 2, 7/2000, 3/10000, -3/100, 5; decreasing table segments, clamping at both ends, saturated and unsaturated PI, resets) vs an exact integer / rational oracle, zero tolerance |
+| Signal | `Signal_MIL` | `signal_test` (43 outputs: every lib_signal block on `NumScal0p01_s16` and `IntScal_u16` signals, int8 / uint8, width-2 vectors, TaskRate 0.02 on a 0.01 s input, Lookup2D on mixed types; gains 2, 7/2000, 3/10000, -3/100, 5; decreasing table segments, clamping at both ends, saturated and unsaturated PI, resets, PI / LimitedIntegrator gain at the fraction limit 1/16384; SignalQualifier: startup, identical fresh samples, loss with hold and substitution, implausible samples, recovery, Timeout not a multiple of TaskRate, Hold 0, vector) vs an exact integer / rational oracle, zero tolerance |
 | Signal | `Signal_SIL` | generated code vs the same baseline |
-| Library, Timers, Bits, Math, Signal | `Lib_PIL`, `Timers_PIL`, `Bits_PIL`, `Math_PIL`, `Signal_PIL` (tag `PIL`) | generated code running on the selected PIL target board (RP2040 or ESP8266) vs the same baseline, zero tolerance (see below) |
+| Library, Timers, Bits, Math, Signal | `Lib_PIL`, `Timers_PIL`, `Bits_PIL`, `Math_PIL`, `Signal_PIL` (tag `PIL`; DataTypes: `DataTypes_PIL` above) | generated code running on the selected PIL target board (RP2040 or ESP8266) vs the same baseline, zero tolerance (see below) |
 
 Inputs run at 0.01 s for 2.55 s (DataTypes: 256 samples per distinct scaling, edge values
 min/max/0/+-1 step/+-1.0 crossed, plus random values).
@@ -717,6 +787,7 @@ min/max/0/+-1 step/+-1.0 crossed, plus random values).
 After adding or changing a type or constant, regenerate the types test:
 
 ```matlab
+run('script/build_lib_can.m')     % first if enums changed: it creates AliveStatus in enums.sldd
 run('tests/build_types_test.m')   % rebuilds model, harnesses, input and oracle
 run('script/build_lib_logic.m')   % after changing a lib_logic block
 run('tests/build_lib_test.m')     % ... then its test
@@ -727,6 +798,9 @@ run('script/build_lib_can.m')     % after changing a CAN block
 run('tests/build_bits_test.m')    % ... then the bits + CAN test
 run('script/build_lib_math.m')    % after changing a math block
 run('tests/build_math_test.m')    % ... then its test
+run('script/build_lib_signal.m')  % after changing a signal block
+run('tests/build_signal_test.m')  % ... then its test
+run('examples/build_temp_control.m')  % ... and the consumer example
 ```
 
 ### PIL target selection (tag `PIL`)
@@ -739,7 +813,7 @@ cases fail at pre-load ("PIL tests are disabled").
 ```matlab
 pil_target()                              % current target: 'None' | 'RP2040' | 'ESP8266'
 pil_target('ESP8266')                     % set it (or pil_target(2)); kept across sessions
-results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % the 5 PIL cases on that board
+results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')   % the 6 PIL cases on that board
 ```
 
 The PIL cases are the same for both boards: their pre-load callback `pil_target('check', mdl)`
@@ -772,8 +846,9 @@ rp2040pil.findBoard()                     % where is it: "RP2040 on /dev/ttyACM0
 results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')
 ```
 
-About 5 minutes for the five PIL cases (each: build, flash, run; `Math_PIL` 83 s, `Signal_PIL` 52 s,
-`Lib_PIL` 30 s). The board is
+About 5 minutes for the six PIL cases (2026-12-06, warm build folders; each: build, flash, run):
+`Timers_PIL` 92 s, `DataTypes_PIL` 67 s, `Math_PIL` 56 s, `Signal_PIL` 23 s, `Bits_PIL` 23 s,
+`Lib_PIL` 18 s. A first run after a platform rebuild or a cleared build folder takes longer. The board is
 found by its USB vendor id (2e8a) in any state: PIL firmware, MicroPython (entered into the
 bootloader with `machine.bootloader()`) or already in the bootloader (RPI-RP2 drive); the
 launcher passes the port it comes back on to the host connection. `RP2040_PIL_PORT` forces a port.
@@ -810,7 +885,8 @@ esp8266pil.findBoard()                    % "ESP8266 on /dev/ttyUSB0 (1a86:7523 
 results = runtests('tests/toolkit_test.mldatx', 'Tag', 'PIL')
 ```
 
-About 13 minutes for the five PIL cases (each: build, flash, run): `Lib_PIL` 34 s, `Timers_PIL`
+About 13 minutes for the five library PIL cases as measured before `DataTypes_PIL` was added and
+the timer input grew to 66410 steps (expect `Timers_PIL` close to `Math_PIL` now) (each: build, flash, run): `Lib_PIL` 34 s, `Timers_PIL`
 52 s, `Bits_PIL` 42 s, `Signal_PIL` 58 s, `Math_PIL` 595 s (65536 steps, one host round trip each over a 230400-baud
 UART; 46 s on the RP2040's USB).
 
@@ -836,7 +912,6 @@ UART; 46 s on the RP2040's USB).
 - Types whose maximum is below 1.0 (8-bit `0p001` and finer, 16-bit `0p00001`)
   cannot represent 1.0; multiplying within these types only shrinks values.
 - 32-bit decimal multiplication needs a 64-bit division (library call on Cortex-M).
-- `DEG2RAD` would need a 0.000001 step for < 1e-4 relative error.
 - Cross-family arithmetic is tested for the cases above only; add a row to `mixc`
   for any new combination a model relies on.
 - `Watchdog` compares IN with `==`: with a floating-point IN, tiny changes count as changes.
