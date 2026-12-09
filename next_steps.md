@@ -10,7 +10,7 @@ Status: draft plan (2026-12-06; decisions Q1, Q2, Q3, Q5 recorded the same day),
 2026-12-09 after two reviews (`critic2026-12-09_20-56-20.md`, `critic2026-12-09_21-06-55_agy.md`),
 for FreeRTOS scheduling and interfaces assigned to pins, and after a third review
 (`critics_codex.md`: time base, I/O ownership, transactions, versions, build identity).
-Nothing below is built yet.
+Spikes S1-S5 done 2026-12-09 (S4 / S5 bench measurements open) (results in section 4 and Phase 0); nothing else is built yet.
 
 Scope:
 - **v1, milestone M1:** one Pico project end to end: FreeRTOS SMP, periodic tasks, modules,
@@ -241,7 +241,7 @@ Separate namespaces instead of one blanket rule:
 - **Module ports:** local to their module (unique within it, same identifier and MAB rules); they
   may repeat global names (`temp_in` is both an interface and a port of `temp_scale`).
 - **Generated C symbols:** `generate` computes the complete set it will emit (interface globals
-  incl. `<name>_freq` / `<name>_ok`, `<name>_wrapper_<task>Task`, `io_read_<task>` /
+  incl. `<name>_freq` / `<name>_ok`, `<name>_wrapper_step<i>`, `io_read_<task>` /
   `io_write_<task>`, task and buffer names) and rejects a duplicate or a clash with C keywords,
   Pico SDK / FreeRTOS names (`main`, `i2c0`, `uart1`, `vTask*`, `x*` ...), naming both sources
   (e.g. PWMI `speed` and interface `speed_freq`).
@@ -282,28 +282,28 @@ editing state: only malformed references are edit errors.
 | Project link | `addReference(proj, 'toolkit', 'relative')` | Toolkit path, startup and dictionaries come from the referenced project; models reference `toolkit.sldd` by file name as today. |
 | Dictionaries | `sldd/<name>.sldd` is user-owned (created once by `new`, references `toolkit.sldd` and `<name>_gen.sldd`); `sldd/<name>_gen.sldd` is owned entirely by `generate` (`Ts_<mod>`, `ProjectERT`, `ProjectERT_SIL`) and rewritten as a whole. Models link `<name>.sldd` | Exact ownership: `generate` never touches a user entry (a user's `Ts_sensor` is safe), and pruning stale generated entries needs no name rule. |
 | Interfaces vs pins | Two layers in `project.json`: `interfaces` (board-independent, become wrapper root ports) and `assign.<board>` (pin + electrical settings, only in `io_map.c`). `generate` accepts unassigned interfaces; `build` needs all of them assigned. `io list` shows each interface with its assignment and the free pins of the active board that fit its kind | Design and simulate before the pins are chosen; another board = another assignment set, the models and the wrapper do not change; one place for pin rules. v2 devices provide interfaces the same way (section 7). |
-| Wrapper | Export-function model `<name>_wrapper`: one root function-call inport per task (`SampleTime` = period), named `<task>Task`; root ports = interfaces (port Description: kind + assignment, e.g. `PWMO 1000 Hz, GP15`), `ExportedGlobal` via code mappings. Recreated from `project.json` by every `generate` | One entry point per task (`<name>_wrapper_fastTask()`), which its FreeRTOS task calls. |
-| Modules | Rate-based single-rate models (`modules/<mod>/<mod>.slx`) placed as Model blocks with `ScheduleRates = on`, `ScheduleRatesWith = Ports`; the task's function-call inport drives the Model block's rate port. Boilerplate inports have `SampleTime = Ts_<mod>`, so a module also simulates on its own | Toolkit blocks set explicit sample times (lib_signal `TaskRate` on inports, timer charts `ChartUpdate = DISCRETE`, `SampleTime = TaskTs`), which a function-call subsystem does not allow. Rate-based models scheduled through ports keep them (MathWorks "export-function model from rate-based model" pattern). Verify in S1. |
-| Module rate | `Ts_<mod>` in `<name>_gen.sldd`, written from the module's task. Convention (module README + boilerplate annotation): every rate-dependent block uses `TaskRate = Ts_<mod>` (lib_signal / lib_timers default to the literal `0.01`). `generate` compiles each module and rejects any block whose compiled sample time is not `Ts_<mod>`, naming the block path; it never edits user logic | Moving a module to another task changes `Ts_<mod>` only; a block left at a literal rate would keep the old interval (wrong PI gain, wrong timer) and must be caught, not silently "fixed". |
+| Wrapper | Rate-based multitasking model `<name>_wrapper` (`EnableMultiTasking = on`): root ports = interfaces, each root inport with `SampleTime = Ts` of its owner task, each root outport driven at the rate of its producer (port Description: kind + assignment, e.g. `PWMO 1000 Hz, GP15`), `ExportedGlobal` via code mappings. ERT generates one `<name>_wrapper_step<i>()` per rate, `i` = task index fastest first; `step0` also advances the rate counters the Rate Transitions use. Every task must hold at least one module (build level), else its rate disappears and the indices shift; `generate` checks the task -> step mapping against the compiled sample times. Recreated from `project.json` by every `generate` | S1: an export-function wrapper rejects Rate Transition blocks at its root, and direct lines between its functions generate shared globals that a preempting task reads mid-update (not deterministic, can tear). A rate-based multitasking wrapper keeps the Rate Transitions and generates the standard ERT multitasking code. |
+| Modules | Rate-based single-rate models (`modules/<mod>/<mod>.slx`) placed as plain Model blocks; the module's rate comes from its inports (`SampleTime = Ts_<mod>`), so a module also simulates on its own | Toolkit blocks set explicit sample times (lib_signal `TaskRate` on inports, timer charts `ChartUpdate = DISCRETE`, `SampleTime = TaskTs`): they work unchanged in rate-based models (S1: PI and TON correct at 10 and 50 ms). |
+| Module rate | `Ts_<mod>` in `<name>_gen.sldd`, written from the module's task. Convention (module README + boilerplate annotation): every rate-dependent block uses `TaskRate = Ts_<mod>` (lib_signal / lib_timers default to the literal `0.01`). `generate` compiles each module: `Simulink.BlockDiagram.getSampleTimes` must list exactly one discrete rate, `Ts_<mod>` (plus constant); otherwise it fails naming the top-level blocks whose compiled sample time differs. It never edits user logic | S1: a PI left at `0.01` in a 50 ms module compiles without complaint on its own and makes the module multi-rate; the wrapper rejects it only by accident (a root-inport GCD error) when the PI sits right behind an inport. Moving a module to another task changes `Ts_<mod>` only, so a block left at a literal rate must be caught, not silently "fixed". |
 | Wiring | Explicit `connections` in `project.json` (Q5 decided): `generate` draws exactly the saved pairs. Unconnected module input -> Constant with the port's own initial value (below) + warning; unused module output -> Terminator. `generate` prints the full wiring table (connected, open inputs, unused outputs, undriven output interfaces, unowned inputs). `connect auto` proposes name matches for the user to save | The wiring is reviewable in one file and in git diffs; a rename never rewires silently; name matching stays a convenience, not a rule. |
 | Initial values | Open-input Constants and Rate Transition initial conditions use the port's type and dimensions: 0 / `false` for numeric and boolean (vectors: `zeros(dims)`), the enum's default value for enums (`Simulink.data.getEnumTypeInfo(type, 'DefaultValue')`), never a bare `0` | A typed scalar 0 is not valid for every enum (no zero member) or for vector ports. |
-| Cycles | Inside one task, a cycle of connections is allowed only if Simulink accepts it (a module on the loop has no direct feedthrough on that path, e.g. a Unit Delay); otherwise `generate` fails naming the modules on the loop. Execution order inside a task is Simulink's sorted order (data flow). Cycles across tasks are always broken by the Rate Transitions | An algebraic loop has no execution order; the layout routes back edges with Goto / From. |
+| Cycles | v1: a cycle of connections inside one task is an error at `generate`, naming the modules on the loop (feedback goes inside one module, or across tasks). Execution order inside a task is Simulink's sorted order (data flow). Cycles across tasks are always broken by the Rate Transitions | S1: a loop through a module with a Unit Delay simulates, but code generation rejects it as an algebraic loop unless that module has `ModelReferenceMinAlgLoopOccurrences = on`, a per-module config change that warns for every feedthrough port when set on all modules. Revisit when a project needs it. |
 | Component option | Plain Simulink referenced models first; AUTOSAR components as an option in a later phase (Q2 decided) | AUTOSAR needs its own code interface and tooling; the referenced-model path is proven first. |
-| Cross-task data | `generate` puts a Rate Transition block on every edge between two tasks (data integrity on, deterministic on, initial value as above). Deterministic transfer, harmonic periods, all tasks released from one epoch, faster task preempts slower on one core: **fast -> slow**: the slow run released at `t` reads the value the fast task computed at its own run released at `t` (that run goes first); **slow -> fast**: fast runs in `[t, t + T_slow)` read the value the slow task computed in its run released at `t - T_slow` (one slow period of latency; the first slow period reads the initial value). Same in MIL, SIL and on the board | `ToolkitERT` has `AutoInsertRateTranBlk = off`, `MultiTaskRateTransMsg = error`: Simulink rejects an implicit cross-rate edge. Deterministic transfer trades latency for repeatability (R2025b Rate Transition reference). S1 confirms both directions with expected sample sequences. |
+| Cross-task data | `generate` puts a Rate Transition block on every edge between two tasks (data integrity on, deterministic on, initial value as above). Deterministic transfer, harmonic periods, all tasks released from one epoch, faster task preempts slower on one core: **fast -> slow**: the slow run released at `t` reads the value the fast task computed at its own run released at `t` (that run goes first); **slow -> fast**: fast runs in `[t, t + T_slow)` read the value the slow task computed in its run released at `t - T_slow` (one slow period of latency; the first slow period reads the initial value). Same in MIL, SIL and on the board. Generated code (S1): `step0` copies the slow -> fast buffer and fills the fast -> slow buffer only at a shared release; the slow step reads its input buffer and writes its output buffer. Correct on the board under two conditions the firmware guarantees: at a shared release the faster task runs first (priorities), and every task finishes before its next release (deadline fault) | `ToolkitERT` has `AutoInsertRateTranBlk = off`, `MultiTaskRateTransMsg = error`: Simulink rejects an implicit cross-rate edge. Deterministic transfer trades latency for repeatability. S1 confirmed both directions against expected sample sequences (`check_s1.m`). |
 | Wrapper layout | Rows per task (fastest at the top), columns by dataflow depth (topological), root inports left, root outports right; CLAUDE.md layout rules | Connections inside a task run left to right; only cross-task edges and feedback need Goto/From. |
 | OS | FreeRTOS SMP (Raspberry Pi FreeRTOS-Kernel fork, RP2040 port, `configNUMBER_OF_CORES = 2`, `configUSE_CORE_AFFINITY = 1`), built with the Pico SDK via `FreeRTOS_Kernel_import.cmake`; static allocation only (`xTaskCreateStatic`, no heap use after start); `configTICK_RATE_HZ = 1000`; `configCHECK_FOR_STACK_OVERFLOW = 2` | Preemption: a slow task no longer delays the fast one. Two cores: services run beside the model. ESP8266_RTOS_SDK (already used for the ESP8266 PIL) is FreeRTOS too, so both targets share one task design. |
 | Core split | **Core0: model tasks only** (affinity mask core0). **Core1: service tasks** (fault monitor, USB stdio + diagnostics, PWMI edge interrupts; v2 drivers and streams) | Simulink's deterministic Rate Transitions assume one core with preemption. A service delays a model task only through a critical section they share (a double-buffer copy); that wait is part of the timing budget below, not zero. |
 | Time base | One epoch `t0` for all tasks, taken once after `io_init` and `<name>_wrapper_initialize`; release `k` of task `i` is `t0 + k * T_i`, never re-synchronised. All tasks run their first release at `t0`, fastest first | Harmonic periods from one epoch keep the phase relation the Rate Transitions assume; re-syncing one task to "now" would break it. |
-| Model tasks | One FreeRTOS task per project task, priority by rate (fastest highest). Loop: `xTaskDelayUntil(&release, T)` (advances `release` by exactly `T`) -> record start -> `io_read_<task>()` (its owned inputs) -> `<name>_wrapper_<task>Task()` -> `io_write_<task>()` (its outputs) -> record end. Deadline = next release: `end > release + T` is a fault. The return value of `xTaskDelayUntil` is not used as the check (a ready task can still wait behind a higher-priority one). Per task: `runs`, `max_us` (execution), `late_max_us` (start after release), stack high-water mark | Toolkit timers and PI integrate a fixed `TaskRate` per call: a run after a gap advances one step, so a missed release cannot be absorbed (skipping and catching up both make the model's time differ from real time). |
-| Faults | A missed deadline (task end after its next release, or the core1 monitor seeing a task not finished by its deadline), a stack overflow, a clock mismatch at boot (below) or a PWMI over its limit beyond `timeout` latch a fault: the monitor (core1, checks every 1 ms) puts every output to its `safe` state (GPIO set / clear and PWM compare registers are writable from core1), stops the model tasks writing outputs, and keeps the fault until reset; `d` reports reason, task and time. The hardware watchdog (`watchdog_ms`) is the backstop for a hung core1 / HardFault. Startup: outputs are at `init` from `io_init` until `t0`; the monitor checks deadlines from `t0`. Fault-to-safe-output delay <= deadline + 1 ms (monitor); after a core1 hang <= `watchdog_ms` + boot time. During reset and boot (until `io_init`) pins are in their default pad state, not under firmware control: an output that must stay safe through reset needs an external pull resistor on its driver input (generated README lists each output with its `safe` state) | A heater / motor output must reach a defined state within a stated time; `init` is not necessarily safe and the watchdog alone gives neither the state nor the delay. |
+| Model tasks | One FreeRTOS task per project task, priority by rate (fastest highest). Loop: `xTaskDelayUntil(&release, T)` (advances `release` by exactly `T`) -> record start -> `io_read_<task>()` (its owned inputs) -> `<name>_wrapper_step<i>()` -> `io_write_<task>()` (its outputs) -> record end. Deadline = next release: `end > release + T` is a fault. The return value of `xTaskDelayUntil` is not used as the check (a ready task can still wait behind a higher-priority one). Per task: `runs`, `max_us` (execution), `late_max_us` (start after release), stack high-water mark | Toolkit timers and PI integrate a fixed `TaskRate` per call: a run after a gap advances one step, so a missed release cannot be absorbed (skipping and catching up both make the model's time differ from real time). |
+| Faults | A missed deadline (task end after its next release, or the core1 monitor seeing a task not finished by its deadline), a stack overflow, a clock mismatch at boot (below) or a PWMI over its limit beyond `timeout` latch a fault: the monitor (core1, checks every 1 ms) puts every output to its `safe` state (GPIO set / clear and PWM compare registers are writable from core1), stops the model tasks writing outputs, and keeps the fault until reset; `d` reports reason, task and time. The hardware watchdog (`watchdog_ms`, armed by the monitor after a boot grace of 3 s so a slow USB start cannot cause a reset loop) is the backstop for a hung core1. A HardFault handler (either core) puts the outputs to `safe` at once, records the cause in a watchdog scratch register and stops the watchdog feed; the monitor latches `stack low` when a task's free stack falls below 64 words (S5: a deep overflow skips the overflow hook and ends in a HardFault). Startup: outputs are at `init` from `io_init` until `t0`; the monitor checks deadlines from `t0`. Fault-to-safe-output delay <= deadline + 1.5 ms (monitor; S5 measured 1.35 ms from the nominal deadline, on the pins still to be measured); after a core1 hang <= `watchdog_ms` + boot time. During reset and boot (until `io_init`) pins are in their default pad state, not under firmware control: an output that must stay safe through reset needs an external pull resistor on its driver input (generated README lists each output with its `safe` state) | A heater / motor output must reach a defined state within a stated time; `init` is not necessarily safe and the watchdog alone gives neither the state nor the delay. |
 | Shared ADC | One ADC on the RP2040: `io_adc_read(ch)` does channel select + conversion inside one FreeRTOS critical section (~2 us per conversion), counted in each task's `max_us` | Without it a fast task can preempt a slow one between selecting and reading and swap their channels. |
 | Semaphores / queues | Only in the generated C glue and the drivers (v2), never in models. Data between core1 services and core0 model tasks goes through a double buffer with a short critical section (SMP spinlock), copied by the model task before / after its step | The generated model code stays OS-free: MIL / SIL / PIL do not change, and models do not know whether data came from a pin or a device. |
-| Timing budget | A task's worst release latency = higher-priority tasks' execution + the longest core0 / core1 shared critical section + the ADC sections of tasks it can preempt. Provisional limits until S5 measures them: critical section <= 5 us, release latency of the fastest task <= 50 us, PWMI total <= 40 000 edges/s per board. S5 records the measured limits here and the tests assert them | "Core1 cannot delay core0" is false with shared locks; the bound must be stated and measured. |
+| Timing budget | A task's worst release latency = higher-priority tasks' execution + the longest core0 / core1 shared critical section (incl. FreeRTOS kernel locks taken by core1 API calls) + the ADC sections of tasks it can preempt. Measured in S5 (RP2040-Zero, 125 MHz, W25Q080 boot stage 2): fast-task release jitter 5 us idle, 71 us with USB streaming on core1; ADC section <= 66 us; snapshot section <= 21 us; first seconds after boot up to 1.25 ms late (cold cache). Limits for validation and the `Firmware` / `RP2040` tests: release jitter of the fastest task <= 100 us in steady state, no deadline check tighter than the period; PWMI total <= 40 000 edges/s per board (still provisional: measured with PWMI in Phase 5) | "Core1 cannot delay core0" is false: S5 shows core1 USB work delaying core0 by ~70 us through shared locks. The bound is measured, not assumed. |
 | No background model task | Every model task is periodic (low priority + long period = "background"). Free-running work (logging, diagnostics) is C in a core1 service task | Timers and PI blocks assume a fixed step; a task that runs whenever the CPU is idle has no step. |
-| Diagnostics | USB stdio (Pico SDK) serviced from core1, started before any model task, never waits for a host. On a received `d`: fault state, then one line per task (`runs max_us late_max_us stack_free`); on `v`: the build id from the manifest | Production firmware must boot without a PC; the 1200-baud reset (flash) needs USB serviced; request/response avoids blocking on a host that does not read. |
+| Diagnostics | USB stdio (Pico SDK) serviced from core1: built with `PICO_RUNTIME_SKIP_INIT_DEFAULT_ALARM_POOL=1`, the core1 diagnostics task calls `alarm_pool_init_default()` then `stdio_init_all()`, and `reset_usb_boot()` if that fails (S5). Never waits for a host. On a received `d`: fault state, reset cause (power / watchdog / after HardFault), then one line per task (`runs exec_max_us late_min_us late_max_us stack_free`); on `v`: the build id from the manifest | Production firmware must boot without a PC; the 1200-baud reset (flash) needs USB serviced; on core0 the USB interrupt delays model tasks by up to 2 ms (S5); request/response avoids blocking on a host that does not read. |
 | Clock | The board table holds `clk_sys_hz` (the SDK default of the pinned SDK, read from its headers at build time). `generate` checks PWM frequency, resolution and PIO limits against it; `io_init` compares `clock_get_hz(clk_sys)` with it and latches a fault on a mismatch | Validation runs on the host; the firmware must run with the clock that validation assumed. |
-| Config sets | In `<name>_gen.sldd`, generated from the toolkit's configs (refreshed by `update`): `ProjectERT_SIL` = copy of `ToolkitERT` (`PortableWordSizes on`, host SIL); `ProjectERT` = target: hardware settings of `ToolkitERT_PIL` for RP2040 (ARM Cortex-M, `PortableWordSizes off`, `FlushToZero`, little endian, division to zero), `GenerateSampleERTMain off`, `GenCodeOnly on`, toolchain left automatic, `FixedStep = auto`, code folder `work/codegen_fw`. Models reference `ProjectERT_SIL`; `toolkit build` switches the references to `ProjectERT` in memory (not saved), as `pil_target` does for the PIL cases | SIL needs portable word sizes on, target code needs them off, and the two cannot share `_sharedutils` (CLAUDE.md PIL notes). `ToolkitERT` has `GenerateSampleERTMain = on`: kept, `ert_main.c` would clash with our `main`. `GenCodeOnly` means no custom toolchain needs registering (works in CI). |
-| Firmware build | `slbuild(wrapper)` -> `packNGo(buildInfo, packType=flat)` -> wipe `work/codegen_src`, unzip -> CMake (`CMakeLists.txt` globs `work/codegen_src` + `main.c` + `io_map.c`, links `pico_stdlib`, `FreeRTOS-Kernel` + `FreeRTOS-Kernel-Heap1` (static allocation, heap unused), `hardware_adc` / `hardware_pwm` / `hardware_pio` / `hardware_watchdog` as used, `.pio` programs via `pico_generate_pio_header`, `PICO_DEFAULT_BOOT_STAGE2=boot2_generic_03h`, includes `toolkit/pil/rp2040/pico_sdk_import.cmake` and the kernel's `FreeRTOS_Kernel_import.cmake` in place) -> `work/fw/<name>.uf2` | packNGo collects referenced-model code, `_sharedutils`, `datatype.h`, `externs.c`, `enums.h`. Wiping avoids stale sources of removed modules. Boot stage 2 setting as the PIL build (third-party boards). SDK / kernel paths from `rp2040pil.paths()` (`Sdk`, `FreeRTOS` added, section 8). |
+| Config sets | In `<name>_gen.sldd`, generated from the toolkit's configs (refreshed by `update`): `ProjectERT_SIL` = copy of `ToolkitERT` (`PortableWordSizes on`, host SIL); `ProjectERT` = target: hardware settings of `ToolkitERT_PIL` for RP2040 (ARM Cortex-M, `PortableWordSizes off`, `FlushToZero`, little endian, division to zero), `GenerateSampleERTMain off`, `GenCodeOnly on`, toolchain left automatic, `FixedStep = auto`, code folder `work/codegen_fw`. Both: `EnableMultiTasking = on`, one config for wrapper and modules (S1); `CombineOutputUpdateFcns` stays on (off splits each `step<i>` into `output<i>` / `update<i>`). Models reference `ProjectERT_SIL`; `toolkit build` switches the references to `ProjectERT` in memory (not saved), as `pil_target` does for the PIL cases | SIL needs portable word sizes on, target code needs them off, and the two cannot share `_sharedutils` (CLAUDE.md PIL notes). `ToolkitERT` has `GenerateSampleERTMain = on`: kept, `ert_main.c` would clash with our `main`. `GenCodeOnly` means no custom toolchain needs registering (works in CI). |
+| Firmware build | `slbuild(wrapper)` -> `packNGo(buildInfo, packType=flat)` -> wipe `work/codegen_src`, unzip, delete `rt_main.c` (S4) -> CMake (`CMakeLists.txt` globs `work/codegen_src` + `main.c` + `io_map.c`, links `pico_stdlib`, `FreeRTOS-Kernel` + `FreeRTOS-Kernel-Heap1` (static allocation, heap unused), `hardware_adc` / `hardware_pwm` / `hardware_pio` / `hardware_watchdog` as used, `.pio` programs via `pico_generate_pio_header`, the board's boot stage 2 (section 6), `PICO_RUNTIME_SKIP_INIT_DEFAULT_ALARM_POOL=1`, `-Dpioasm_DIR`, includes `toolkit/pil/rp2040/pico_sdk_import.cmake` and the kernel's `FreeRTOS_Kernel_import.cmake` in place) -> `work/fw/<name>.uf2` | packNGo collects referenced-model code, `_sharedutils`, `datatype.h`, `externs.c`, `enums.h`. Wiping avoids stale sources of removed modules. Boot stage 2 from the board table (S5). SDK / kernel paths from `rp2040pil.paths()` (`Sdk`, `FreeRTOS` added, section 8). |
 | Build manifest | `build` deletes `work/fw/<name>.manifest.json` first and writes it only after a successful link: SHA-256 of the `.uf2`; an input hash over everything the firmware depends on (`project.json`, all `sldd/*.sldd`, all module models, the generated wrapper and target sources, toolkit commit + dirty flag, Pico SDK and kernel commits, `arm-none-eabi-gcc --version`, MATLAB version); the project commit or `none`, and a dirty flag. Build id = first 12 hex digits of the input hash (+ `-dirty`), compiled into the firmware. `build` refuses while a loaded model or dictionary of the project has unsaved changes | Timestamps miss dictionary, SDK and compiler changes; a failed build must not leave an older image that looks current; a project without a commit still gets an exact identity. |
 | Flash | `flash` recomputes the input hash and refuses if there is no manifest or it differs ("project changed since the last build: run toolkit build"; `Force true` overrides); then `toolkit/pil/rp2040/flash_uf2.sh` (fixed, section 8). v1: exactly one RP2040 connected (more = error listing them) or `Port` given. After flashing, `toolkit flash` asks `v` and requires the manifest's build id | The flashed image must be the current project, and the board must be running it. |
 | Transactions | Every mutating command (`new` aside) runs as one transaction: (1) apply the change to `project.json` in memory and run edit validation; (2) refuse if the wrapper, `<name>.sldd` or `<name>_gen.sldd` is loaded with unsaved changes (`Discard true` overrides); (3) snapshot `project.json`, `<name>_gen.sldd`, the wrapper and `target/<t>/` into `work/txn/` and start a list of created files; (4) write `project.json`, generate (wrapper built in `work/gen_tmp/`, then moved; `<name>_gen.sldd` rewritten); (5) on any error: close the wrapper without saving, close the project dictionaries discarding changes, restore the snapshot, delete created files, report which step failed. `update` adds the submodule move as a step (restored to the old commit on failure) | Staging only the wrapper is not a transaction: `project.json` and dictionary entries would be left changed after a failure, and `git checkout` neither removes new files nor unloads MATLAB objects. |
@@ -334,47 +334,97 @@ firmware sources for the `Firmware` tag), not thrown away.
 
 ### Phase 0 - spikes (results noted in this file)
 
-- **S1 scheduling and data transfer (blocking):** export-function wrapper, function-call inports
-  10 / 50 ms, two rate-based Model blocks (`ScheduleRatesWith = Ports`, config copied from
-  `ToolkitERT`, `FixedStep = auto`) with `lib_signal/PI` and `lib_timers` TON
-  (`TaskRate = Ts_mod`), `externs.sldd` constants and an `enums.sldd` enum (one without a zero
-  member). Connected both ways fast <-> slow through deterministic Rate Transition blocks, a
-  same-task cycle through a Unit Delay, a slow output driving a root outport, vector and enum
-  root ports. Check: diagram update; simulation in a Simulink Test harness (scheduler generated)
-  against **explicit expected sample sequences** for fast -> slow and slow -> fast (section 4),
-  including the initial values; a TON against elapsed time; ERT code with one entry point per
-  task; the Rate Transition code is correct when the fast entry point preempts the slow one (read
-  in the generated code and the export-function documentation); grep of the code for
-  `math.h|real_T|double|float|asr_|int64`; a module simulated on its own; a module whose PI has
-  the default literal `TaskRate = 0.01` moved from 10 to 100 ms is detected by the compiled-rate
-  check. Fallback if port scheduling refuses the toolkit config: modules with inherited sample
-  time (-1) inside function-call subsystems, which needs an `InheritRate` option in lib_signal
-  (inports *and* internal delays) and lib_timers (`ChartUpdate = INHERITED`, no `SampleTime`) and
-  loses the check that a block runs at its configured `TaskRate`.
-- **S2 referenced project:** `matlab.project.createProject` + `addReference` on a submodule
-  checkout; open the parent with and without desktop. Check: toolkit path present, what
-  `currentProject()` returns inside the toolkit's `project_startup.m` while the parent opens,
-  no PIL dialog (Phase 1 step 6), `work/` cache folders are the parent's, `toolkit.sldd` and
-  `<name>_gen.sldd` resolve by file name through `<name>.sldd`.
-- **S3 root I/O storage:** `ExportedGlobal` on export-function root inports / outports (scalar,
-  vector, enum) through `coder.mapping.api`; names in the generated header = interface names;
-  the generated entry point of a task reads only the root inports connected to its modules
-  (single-owner rule holds in the code).
-- **S4 firmware link (bare metal):** packNGo output of the S1 model (`GenerateSampleERTMain off`)
-  + hand-written `main.c` builds with the Pico SDK CMake (outside MATLAB,
-  `env -u LD_LIBRARY_PATH`), links `externs.c` / `datatype.h` / `enums.h` / `_sharedutils`,
-  boots without USB connected, flashes with `flash_uf2.sh`, blinks GP25 from a 0.5 s task.
-- **S5 FreeRTOS SMP:** the S4 build on the FreeRTOS kernel (RP2040 SMP port, static allocation):
-  the two S1 entry points as model tasks on core0 (one epoch, rate-monotonic priorities,
-  `xTaskDelayUntil`), monitor + USB stdio + `d` on core1. Check: builds with the Pico SDK version
-  the PIL uses; the 1200-baud reset still works under FreeRTOS (`flash_uf2.sh` flashes the running
-  firmware twice in a row); boots without USB; the slow task burning 30 ms per run does not make
-  the fast task miss (fast preempts it); **measure** release latency, critical-section length and
-  the ADC section, under normal load and at maximum load (all PWMI inputs at their limit,
-  diagnostics streaming, monitor running) and record the limits in section 4 "Timing budget"; an
-  injected overrun of several periods latches the fault and drives the outputs to `safe` within
-  the stated delay (measured on the pins with a logic analyser); a stack overflow is caught; a
-  blocked core1 is reset by the watchdog; outputs with external pulls stay safe through reset.
+- **S1 scheduling and data transfer: done 2026-12-09** (`work/spike/s1`: `build_s1.m`,
+  `check_s1.m`; moves to `tests/fixtures/manager/` with the first manager tests). Modules with
+  `lib_signal/PI` and `lib_timers` TON (`TaskRate = Ts_mod`) at 10 / 50 ms, an enum without a zero
+  member, vectors, a same-task cycle through a Unit Delay. Results:
+  - Export-function wrapper (modules with `ScheduleRatesWith = Ports`): rate-based modules keep
+    their rates, but Rate Transition blocks are rejected at the root, and direct lines generate
+    shared globals between the task functions (not deterministic). Dropped.
+  - Rate-based multitasking wrapper with deterministic Rate Transitions at the root: simulation
+    matches the expected sequences (fast -> slow same release; slow -> fast one slow period late,
+    initial value first), PI / TON correct at both rates, enum default and `zeros(2,1)` initial
+    values accepted, a module simulates alone; ERT gives `step0` / `step1`, Rate Transition
+    code as section 4 "Cross-task data"; no `math.h|real_T|double|float|asr_|int64` in the code.
+    Chosen (section 4 "Wrapper").
+  - Same-task cycle: simulates, code generation needs `ModelReferenceMinAlgLoopOccurrences` on the
+    module with the delay (and `CombineOutputUpdateFcns = off` there, which on the wrapper would
+    split `step<i>` into `output<i>` / `update<i>`): rejected in v1 (section 4 "Cycles").
+  - Literal `TaskRate = 0.01` in a 50 ms module: accepted by the module, found by
+    `getSampleTimes` (second discrete rate) and per-block `CompiledSampleTime`.
+  - Not covered: an `externs.sldd` constant in a module (the library tests already generate code
+    with them).
+- **S2 referenced project: done 2026-12-09** (separate `matlab -batch`, parent folder with a
+  space, toolkit as a submodule cloned from a local path, `set-url` to GitHub). Results:
+  `.gitmodules` holds the GitHub URL; after reopening, `ProjectReferences` = toolkit and the
+  toolkit folders are on the path (incl. `tests/`, as expected); `SimulinkCacheFolder` /
+  `SimulinkCodeGenFolder` are the parent's `work/`; a module linked to `heater.sldd` resolves a
+  toolkit type, `Ts_ctrl` from `heater_gen.sldd` and `lib_signal/PI` (update OK; the only discrete rate is 0.1 s, plus an entry `[0 1]` that is
+  not a discrete period: the compiled-rate check must ignore non-discrete entries). The
+  toolkit's `project_startup.m` runs at `addReference` and at every open; inside it
+  `currentProject()` returns `toolkit` (the referenced project), `matlab.project.rootProject()`
+  returns the parent: that is the test for Phase 1 step 6. Not run: the desktop case (the
+  dialog branch is taken whenever `usejava('desktop')`, so it would open today).
+- **S3 root I/O storage: done 2026-12-09** (`work/spike/s1/check_s3.m`, on a copy of the S1
+  wrapper): `coder.mapping.utils.create` + `setInport` / `setOutport` `StorageClass =
+  ExportedGlobal` on all root ports gives `extern <type> <name>;` under the port names, incl.
+  `IntScal_u16 a_vin[2]` and `S1Mode a_ein`; `step0` reads only the fast inports, `step1` only
+  the slow one (single-owner rule holds in the code); no forbidden constructs.
+- **S4 firmware link (bare metal): done 2026-12-09** (`work/spike/s4`: `build_s4.m`,
+  `build_fw.sh`, `main.c`). The S3 wrapper with the RP2040 device settings of `pil_target`,
+  `PortableWordSizes off`, `GenerateSampleERTMain off`, `GenCodeOnly on`, built into
+  `work/codegen_fw` / `work/cache_fw` (`fileGenControl('set', ...)`, restored after) ->
+  packNGo flat -> Pico SDK 2.1.1 CMake + GCC 12.3 outside MATLAB: no compiler warnings, 34 KB
+  flash. The pack links `externs.c` (`INV_SQRT2`), `enums.h` (`OpMode`), `datatype.h` and a
+  `_sharedutils` helper (`asr_s32.c`, from a deliberate `Nearest` product). A bare loop calls
+  `step0` every 10 ms and `step1` every 50 ms after it: the board prints the same sequences as
+  the simulation (fast -> slow, slow -> fast, PI, TON, cycle, extern = 7071, product 2.25) at
+  one line per 100 steps per second; it runs before a host opens the port; `flash_uf2.sh`
+  reflashes the running firmware through the 1200-baud reset twice in a row. Findings:
+  - With `GenerateSampleERTMain off`, buildInfo carries ERT's static main `rt_main.c` (group
+    `Legacy`): packNGo copies it and it clashes with our `main`; the firmware build removes it.
+  - packNGo copies ~200 MATLAB headers even with `minimalHeaders`: unused, harmless.
+  - The bench board is a Waveshare RP2040-Zero: built with `PICO_BOARD=waveshare_rp2040_zero`;
+    its status light is the WS2812 on GP16, driven by a 4-instruction PIO program
+    (`ws2812.pio`, `pico_generate_pio_header`): blue / green blink from the model outputs.
+  - The SDK 2.1.1 `pioasm` does not compile with the host GCC 15 (missing `<cstdint>`): built
+    once with `-DCMAKE_CXX_FLAGS="-include cstdint"` into `work/pioasm` and passed as
+    `-Dpioasm_DIR` (the SDK then skips its own build); section 8.
+  - LED blink confirmed by eye; open: boot on a charger with no USB host.
+- **S5 FreeRTOS SMP: done 2026-12-09 except the bench items below** (`work/spike/s5`: `main.c`,
+  `FreeRTOSConfig.h`, `build_fw.sh`, `s5_cmd.py`; kernel `raspberrypi/FreeRTOS-Kernel` main
+  4f7299d in `~/pico/FreeRTOS-Kernel`, `FreeRTOS-Kernel-Static`, no heap). The S4 code on
+  FreeRTOS SMP, RP2040-Zero: `fast` (10 ms, step0) and `slow` (50 ms, step1, RGB LED) on core0
+  from one epoch with `xTaskDelayUntil`, each checking its own deadline; on core1 a 1 ms monitor
+  (watchdog, missed releases, stack margin) and the USB diagnostics task (`d`, `v`, `r`, injected
+  faults). Results:
+  - Transfers and values on the board as in MIL; the 1200-baud reset works under FreeRTOS
+    (the running firmware reflashed many times in a row).
+  - USB stdio on core1: `stdio_usb_init` only runs on the core of the SDK's default alarm pool,
+    which runtime init creates on core0; called on core1 it returns `false` (the `assert` is
+    compiled out) and the board never enumerates (needed BOOTSEL). Fix:
+    `PICO_RUNTIME_SKIP_INIT_DEFAULT_ALARM_POOL=1` and `alarm_pool_init_default()` +
+    `stdio_init_all()` in the core1 task; if that still fails, `reset_usb_boot()` so the host can
+    reflash. With USB on core0 instead, its interrupt delayed the model tasks by up to 2 ms.
+  - Boot stage 2: `boot2_generic_03h` (slow serial flash reads) doubled execution times; the
+    board's own (`W25Q080` on the Zero) halved them (section 6).
+  - Timing (125 MHz, after a statistics reset; releases land ~0.35 ms after the epoch timestamp,
+    the SysTick phase): fast release jitter 5 us idle, 9 us with the slow task burning 30 ms per
+    run (fast never missed), 71 us with USB diagnostics streaming on core1 (kernel lock
+    contention across cores); ADC section 20 us idle / 66 us streaming; core1 snapshot section
+    <= 21 us; spike fast step <= 113 us. The first seconds after boot are slower (cold flash
+    cache): fast lateness up to 0.64 ms, slow 1.25 ms.
+  - Overrun of 130 ms in `slow`: monitor fault 1.35 ms after the nominal deadline (1 ms margin +
+    tick phase), latched, fast task unaffected; outputs to `safe` (probes low, LED red).
+  - Core1 hung: watchdog reset after 500 ms, `reset=watchdog` reported after reboot (the
+    bootloader also reboots through the watchdog after a flash: clear `scratch[4]` at boot).
+  - Deep stack overflow (~300 bytes past a 1 KB stack in one call chain): the overflow hook never
+    runs; memory is corrupted -> HardFault. A HardFault handler (outputs `safe` at once, cause in
+    `watchdog_hw->scratch[0]`, monitor stops feeding) -> watchdog reset ->
+    `reset=watchdog (after HardFault)`. Added: the monitor latches `stack low` when a task's free
+    stack falls below 64 words (catches gradual growth before an overflow).
+  - Open (bench): output delays measured on GP14 / GP15 / the LED with a logic analyser, boot on
+    a charger, outputs with external pulls through reset, the red fault LED seen by eye.
 
 ### Phase 1 - `toolkit new` (project skeleton, no models yet)
 
@@ -393,8 +443,9 @@ firmware sources for the `Firmware` tag), not thrown away.
    in a fresh `matlab -batch`. Files are staged (MATLAB `addFile` stages them anyway), no commit
    unless `Commit true` (Q6).
 6. Toolkit side change: `script/project_startup.m` asks for the PIL target only when toolkit is
-   the top-level project (when referenced: keep the last choice / `TOOLKIT_PIL_TARGET`, no
-   dialog).
+   the top-level project, i.e. `matlab.project.rootProject().RootFolder` equals
+   `currentProject().RootFolder` (S2); when referenced: keep the last choice /
+   `TOOLKIT_PIL_TARGET`, no dialog.
 
 Check (fixture repo, no SDK installed): `toolkit new` into a `tempname` path with a space in it
 -> project opens in a fresh `matlab -batch`, `currentProject().ProjectReferences` contains
@@ -431,22 +482,22 @@ is accepted (edit level) and reported by `build`; rejected: duplicate global nam
 1. Edit validation; read ports from the module models; compiled-rate check of every module;
    compute the wiring table, the ownership of every input interface and the generated symbol set;
    stop on errors before writing.
-2. Build `<name>_wrapper.slx` in `work/gen_tmp/`: function-call inports per task, root ports per
-   interface (assigned or not), Model blocks per module (layout section 4), Rate Transition on
-   cross-task edges, Constant / Terminator on open ends (initial values section 4),
-   `IsExportFunctionModel` on, Description "GENERATED".
+2. Build `<name>_wrapper.slx` in `work/gen_tmp/`: root ports per interface (assigned or not,
+   inports at their owner task's rate), Model blocks per module (layout section 4), Rate
+   Transition on cross-task edges, Constant / Terminator on open ends (initial values section 4),
+   Description "GENERATED"; check the task -> `step<i>` mapping.
 3. Root port code mappings `ExportedGlobal` (S3).
 4. Commit the transaction; print the wiring table.
 
 Check: the section 1 example (saved connections) wires completely with no pin assigned yet;
 `connect auto` proposes exactly those three pairs and saves nothing without confirmation;
-renaming a module port makes `generate` fail naming the connection; wrapper simulation in a
-generated Simulink Test harness matches the S1 expected sequences for both transfer directions;
+renaming a module port makes `generate` fail naming the connection; wrapper simulation matches
+the S1 expected sequences for both transfer directions;
 Model Advisor jc_0903 / db_0032 / db_0042 on the wrapper; `generate` twice gives the same wrapper;
 assigning a pin changes only the target files; module models and user dictionary entries
 unchanged; enum without a zero member and a vector port on open inputs; rejected: two producers
 for one consumer, wrong direction, type mismatch, scalar vs vector, missing module model, an
-input interface consumed by two tasks (build level), a direct-feedthrough cycle inside a task,
+input interface consumed by two tasks (build level), a task without modules (build level), a cycle inside a task,
 PWMI `speed` next to an interface `speed_freq`, a PI left at `TaskRate = 0.01` in a 100 ms module.
 
 ### Phase 4 - RP2040 target, M1 kinds (`io assign`, `toolkit build`, `toolkit flash`)
@@ -573,10 +624,16 @@ with assignments for `pico` and interfaces only for `esp8266` switches boards by
 
 ## 6. Boards and pin rules
 
-| Board | Target | `clk_sys_hz` | Status |
-|-------|--------|--------------|--------|
-| `pico` | RP2040 | SDK default of the pinned SDK | M1 (M2 kinds in M2) |
-| `esp8266` | ESP8266 | - | interfaces / models / wrapper only (M2, Phase 7) |
+| Board | Target | SDK `PICO_BOARD` | `clk_sys_hz` | Status |
+|-------|--------|------------------|--------------|--------|
+| `pico` | RP2040 | `pico` | SDK default of the pinned SDK | M1 (M2 kinds in M2) |
+| `rp2040_zero` | RP2040 | `waveshare_rp2040_zero` | SDK default of the pinned SDK | M1 (the board on the bench, S4) |
+| `esp8266` | ESP8266 | - | - | interfaces / models / wrapper only (M2, Phase 7) |
+
+The board table also gives `PICO_BOARD` to the generated `CMakeLists.txt` (flash size, board
+defines); boot stage 2 is the board's own (`pico`: W25Q080; `rp2040_zero`: W25Q080): S5 measured
+`boot2_generic_03h` (slow serial reads) doubling execution times; it stays the fallback for a
+board whose flash is unknown.
 
 Board `pico`: a pin carries exactly one interface. Usable pins: GP0..GP22, GP25..GP28 (GP23 SMPS
 mode, GP24 VBUS sense, GP29 VSYS/3 are used by the Pico board). PIO: 8 state machines (2 blocks
@@ -594,6 +651,16 @@ written). PWMI budget: 40 000 edges/s for all PWMI together (provisional, S5).
 | PWMI | GP0..GP22, GP26..GP28 | edge interrupts on core1, `max_freq` <= 20 kHz each; `pull`, `invert` |
 | CNT | GP0..GP22, GP26..GP28 | one PIO state machine; `max_freq` <= 1 MHz (provisional, measured in Phase 5) |
 | ENC | A on GP0..GP21, GP26..GP27, B = A + 1 (both usable pins) | one PIO state machine, two pins; `max_freq` <= 1 MHz counts/s (provisional) |
+
+Board `rp2040_zero` (Waveshare RP2040-Zero, `docs/RP2040-zero-devkit.pdf`): same rules as
+`pico`, other pins. Header pins GP0..GP15 and GP26..GP29 (GP29 is ADC3 here, free); GP17..GP25
+are solder pads on the back (allowed, marked "pad" in `io list`); GP16 drives the on-board WS2812
+RGB LED and is not available to interfaces. No plain LED. AIN on GP26..GP29 (ADC0..3); ENC A on
+GP0..GP14, GP17..GP24, GP26..GP28.
+
+The firmware owns the WS2812 as its status light (S4: PIO program, one state machine of PIO0,
+so 7 remain for `CNT` + `ENC` on this board): green blink = running, red = latched fault, blue =
+before `t0`. It is not an interface in v1 (an RGB / addressable LED kind can come later).
 
 Other boards (e.g. Pico W, where GP25 belongs to the radio): a new table, same rules.
 
@@ -662,6 +729,9 @@ bus or per device (Q7), stream buffer sizing, which drivers ship.
 
 - `manager/toolkit.m`, `manager/+tk/`, `manager/templates/{rp2040,common}/`; `manager` on the
   project path; files registered in the project.
+- `pil/rp2040`: a `pioasm` built from the SDK sources with `-include cstdint` (GCC 15 breaks
+  the SDK 2.1.1 build) into `work/pioasm`, `p.Pioasm` in `paths.m`, passed as `-Dpioasm_DIR` to
+  every firmware CMake; checked by the Firmware level.
 - `pil/rp2040/+rp2040pil/paths.m`: add `p.Sdk` (`PICO_SDK_PATH`, default `~/pico/pico-sdk`, used
   by `setup_rp2040_pil.m` and the manager) and `p.FreeRTOS` (`FREERTOS_KERNEL_PATH`, default
   `~/pico/FreeRTOS-Kernel`, manager only; the PIL stays bare metal).
@@ -672,7 +742,6 @@ bus or per device (Q7), stream buffer sizing, which drivers ship.
 - `tests/toolkit_manager_test.m` (subprocess scenarios on fixture repos, tags `Firmware` /
   `RP2040`), `tests/fixtures/manager/` (spike models, expected sequences, firmware sources);
   included in `buildtool check` without the tags.
-- Possibly (only if S1 fails): the inherited-rate option in lib_signal / lib_timers.
 - README, CLAUDE.md, CHANGELOG; release tags `v0.1.0` (M1), `v0.2.0` (M2).
 
 ---
@@ -681,10 +750,10 @@ bus or per device (Q7), stream buffer sizing, which drivers ship.
 
 | Risk | Effect | Mitigation |
 |------|--------|-----------|
-| S1: port scheduling or deterministic Rate Transition between partitions rejected under the toolkit config | Wrapper design changes | Spike first; fallback in S1 |
-| S5: Pico SDK USB stdio / 1200-baud reset misbehaves under FreeRTOS SMP | Flashing a running board needs BOOTSEL | Spike S5; fallback: FreeRTOS single-core (`configNUMBER_OF_CORES = 1`) with services at low priority |
-| S5 measures timing worse than the provisional budget | Fewer / slower tasks or inputs than planned | Limits in section 4 / 6 are updated from S5 before templates are written; validation enforces them |
-| A task's stack too small for its model code | HardFault / corrupted data | Static stacks sized from the generated code's estimate + margin, overflow check 2, `stack_free` in `d`, hook latches a fault (outputs `safe`) |
+| Rate Transition buffers are only safe while the faster task runs first at a shared release and every task meets its deadline (S1) | Torn or out-of-order cross-task data on the board | Rate-monotonic priorities on one core; a missed deadline is a latched fault (outputs `safe`); S5 injects overruns |
+| A firmware that never brings USB up (S5: USB stdio started on the wrong core) | Flashing needs BOOTSEL by hand | USB start checked at boot, `reset_usb_boot()` on failure; watchdog armed only after the boot grace |
+| Core1 activity delays core0 through shared kernel locks (S5: ~70 us) | Jitter on the fastest task | Measured budget in section 4; core1 services keep kernel calls short; the `RP2040` tests assert the jitter limit under streaming load |
+| A task's stack too small for its model code | HardFault / corrupted data | Static stacks sized from the generated code's estimate + margin; monitor latches `stack low` (< 64 words free); overflow check 2; a deep overflow ends in the HardFault handler (outputs `safe`, watchdog reset, cause reported) (S5) |
 | A fault cannot run its orderly path (corrupted memory, core1 hung) | Outputs not driven to `safe` by firmware | Watchdog reset within `watchdog_ms`; external pulls hold outputs safe through reset (documented per output) |
 | Referenced project startup opens the PIL dialog | MCP / batch sessions block | Phase 1 step 6, checked in S2 |
 | packNGo misses a file (`datatype.h`, `externs.c`, `enums.h`) | Link errors | S4 builds the real thing before templating |
