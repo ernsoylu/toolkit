@@ -10,7 +10,8 @@ Status: draft plan (2026-12-06; decisions Q1, Q2, Q3, Q5 recorded the same day),
 2026-12-09 after two reviews (`critic2026-12-09_20-56-20.md`, `critic2026-12-09_21-06-55_agy.md`),
 for FreeRTOS scheduling and interfaces assigned to pins, and after a third review
 (`critics_codex.md`: time base, I/O ownership, transactions, versions, build identity).
-Spikes S1-S5 done 2026-12-09 (S4 / S5 bench measurements open) (results in section 4 and Phase 0); nothing else is built yet.
+Spikes S1-S5 done 2026-12-09 (S4 / S5 bench measurements open; results in section 4 and Phase 0).
+Phase 1 (`toolkit new`) done 2026-12-09.
 
 Scope:
 - **v1, milestone M1:** one Pico project end to end: FreeRTOS SMP, periodic tasks, modules,
@@ -42,13 +43,13 @@ SDK, compiler, kernel or USB tools.
 
 ```matlab
 % once: a clone of this repo on the MATLAB path (its manager/ folder), or the toolkit project open
-toolkit new ~/work/heater Board pico Tasks "fast:0.01, slow:0.1"
+toolkit new ~/work/heater Board pico Tasks 'fast:0.01, slow:0.1'
 
 % in the new project (opens automatically; the toolkit submodule is a referenced project)
 toolkit io add temp_in AIN                      % interfaces: what the application needs
 toolkit io add heater_pwm PWMO Freq 1000 Safe 0
-toolkit module add temp_scale Task slow In "temp_in:mUScal0p1_u16" Out "temp:TempScal0p01_s16"
-toolkit module add heater_ctrl Task fast In "temp:TempScal0p01_s16" Out "heater_pwm:PctScal0p01_u16"
+toolkit module add temp_scale Task slow In 'temp_in:mUScal0p1_u16' Out 'temp:TempScal0p01_s16'
+toolkit module add heater_ctrl Task fast In 'temp:TempScal0p01_s16' Out 'heater_pwm:PctScal0p01_u16'
 toolkit connect auto      % propose connections by matching names, print them, save on confirm
 toolkit connect temp_scale.temp heater_ctrl.temp     % or one by one: producer consumer
 toolkit generate          % wrapper + wiring table; simulate / test before any pin is chosen
@@ -67,7 +68,9 @@ Connections of this example (explicit in `project.json`, section 3): `io.temp_in
 Syntax: one parser for key/value pairs, so command syntax (above) and function syntax
 (`toolkit("io", "add", "heater_pwm", "PWMO", Freq=1000)`) mean the same. In command syntax every
 value arrives as text: the parser converts numbers (`1000`, `0x48`), expands `~`, and accepts paths
-with spaces when quoted. `Key=Value` tokens are not used.
+with spaces when quoted. Values with spaces or commas need single quotes: MATLAB command syntax
+passes double quotes literally and ends the statement at a comma inside them (the parser strips one
+surrounding pair, so `Board "pico"` still works). `Key=Value` tokens are not used.
 
 What each command changes (every mutating command is one transaction, section 4):
 
@@ -321,7 +324,7 @@ Tests: each phase adds its cases to `tests/toolkit_manager_test.m` when it lands
 end). Scenarios run in a separate `matlab -batch` process each, so the open `toolkit` project, its
 cache folders and dictionaries are never touched by `buildtool check`. The toolkit source of a
 scenario is a **fixture repo**: a temporary git repo made from the working tree (copy, commit,
-tag `v0.0.0-test`), never `Source = pwd` (a submodule clone gets commits only, so uncommitted work
+tag `v0.0.0`; a release tag is `vX.Y.Z`, so the fixture exercises the default `Ref`), never `Source = pwd` (a submodule clone gets commits only, so uncommitted work
 would not be tested). For `update` there are two fixture revisions whose generated README carries
 a different version marker, so each test can prove which version ran. Pure logic (JSON,
 validation, names, pin rules, PWM / ADC / counter math, wiring table, manifest hash) is tested
@@ -426,7 +429,25 @@ firmware sources for the `Firmware` tag), not thrown away.
   - Open (bench): output delays measured on GP14 / GP15 / the LED with a logic analyser, boot on
     a charger, outputs with external pulls through reset, the red fault LED seen by eye.
 
-### Phase 1 - `toolkit new` (project skeleton, no models yet)
+### Phase 1 - `toolkit new` (project skeleton, no models yet): done 2026-12-09
+
+Built: `manager/toolkit.m`, `manager/+tk/` (`args`, `run`, `host`, `check_name`, `boards`,
+`json_read` / `json_write` / `json_list`, `validate`, `txn`, `template`, `version`, `new`,
+`generate`), `manager/templates/{common,rp2040,esp8266}`; `manager` on the toolkit project path;
+`tests/toolkit_manager_test.m` (8 cases, in `buildtool check`; the scenario takes ~2.5 min).
+`generate` writes only `target/<t>/README.md` so far (header names the toolkit that ran:
+`git describe` of the manager's own clone). Defaults: `Board pico`, `Tasks 'fast:0.01'`,
+`watchdog_ms` = max(500, 2 x slowest period). Element checks of modules / interfaces /
+connections come with Phase 2. Findings:
+- MATLAB command syntax passes double quotes literally and ends the statement at a comma inside
+  them: values with spaces or commas need single quotes (section 1 examples changed); `tk.args`
+  strips one surrounding pair of double quotes.
+- MATLAB `system()` runs commands on a terminal: `git diff` waited forever in a pager. `tk.run`
+  sets `PAGER=cat GIT_PAGER=cat GIT_TERMINAL_PROMPT=0` and stdin `/dev/null`; its output also
+  cannot carry NUL bytes (no `-z`).
+- `createProject` in a git repo adds a `.gitattributes` (MATLAB binary file rules) and stages
+  everything it registers.
+
 
 1. `manager/toolkit.m` dispatcher + key/value parser; `tk.json_read` / `json_write` /
    `validate` (section 3); `tk.txn` (section 4).

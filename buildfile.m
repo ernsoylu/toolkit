@@ -10,9 +10,10 @@ end
 
 function checkTask(~)
 % Host suite: 14 MIL/SIL cases (no PIL) + toolkit_checks (masks, enums, configs, project, code)
+% + toolkit_manager (project manager; its scenarios run in separate MATLAB processes)
 open_project("None");
 s = testsuite('tests/toolkit_test.mldatx'); s = s(~contains({s.Name}, 'PIL'));
-run_suite([s, testsuite('tests/toolkit_checks_test.m')], "host");
+run_suite([s, testsuite('tests/toolkit_checks_test.m'), testsuite('tests/toolkit_manager_test.m')], "host");
 end
 
 function pilTask(~)

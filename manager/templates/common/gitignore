@@ -1,0 +1,9 @@
+# Written once by toolkit new; edit freely
+work/
+slprj/
+*_rtw/
+*.slxc
+*.asv
+*.autosave
+*.slx.r*
+*.mdl.r*

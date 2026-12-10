@@ -147,6 +147,17 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - `libpico_pil.a` is linked with `--whole-archive` (boot stage 2 is not referenced by symbol)
   and `-Wl,-L work/pil_rp2040` (the SDK linker script includes `pico_flash_region.ld` from there).
 
+## Project manager (`manager/`, plan in `next_steps.md`)
+
+- `toolkit` (dispatcher) + `manager/+tk/` (logic) + `manager/templates/`; `manager` is on the
+  project path. External commands only through `tk.run({prog, args...})` (quotes every argument;
+  no pager, no git prompt, stdin `/dev/null`: under `system()` `git diff` otherwise hangs in a pager).
+- Command syntax: values with spaces or commas in single quotes (`Tasks 'fast:0.01, slow:0.1'`);
+  double quotes arrive literally.
+- `tests/toolkit_manager_test.m`: pure logic and rejections in-process; scenarios in separate
+  `matlab -batch` processes on a fixture repo (working tree copied, committed, tag `v0.0.0`),
+  never on this project. `toolkit new` closes the current project: never run it in the MCP session.
+
 ## After changing types or constants
 
 1. `run('tests/build_types_test.m')` - rebuilds `toolkit_types_test`, its harnesses,
