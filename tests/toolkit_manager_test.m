@@ -8,6 +8,10 @@ function tests = toolkit_manager_test
 tests = functiontests(localfunctions);
 end
 
+function teardownOnce(~)
+base_project('clear');
+end
+
 % ------------------------------------------------------------------ JSON
 function testJsonRoundTrip(tc)
 a = struct('name', 'fast', 'period', 0.01);
@@ -69,6 +73,7 @@ end
 tc.verifyError(@() tk.validate(setfield(good_project(), 'schema', 2)), 'toolkit:newerSchema');
 % a new name must not exist on the path (a toolkit function / model)
 tc.verifyError(@() tk.validate(setfield(good_project(), 'name', 'pil_target'), true), 'toolkit:invalid');
+tc.verifyError(@() tk.validate(setfield(good_project(), 'name', 'pil_target'), {'pil_target'}), 'toolkit:invalid');
 tk.validate(setfield(good_project(), 'name', 'pil_target'));     % existing project: allowed
 end
 
@@ -81,6 +86,79 @@ end
 
 function p = add_task(p, name, period)
 p.tasks{end+1} = struct('name', name, 'period', period);
+end
+
+function testValidateConnections(tc)
+[p, ports] = heater_project();
+tk.validate(p, {}, ports);
+p2 = p;
+p2.interfaces{end+1} = struct('name', 'count', 'kind', 'CNT', 'edge', 'rising', 'max_freq', 1000);
+tk.validate(p2, {}, ports);                        % an interface nobody reads: build level, not edit
+cases = {
+    'global name', @(p) add(p, 'modules', struct('name', 'temp_in', 'task', 'fast')),  'already used'
+    'module io',   @(p) add(p, 'modules', struct('name', 'io', 'task', 'fast')),       'reserved'
+    'task',        @(p) add(p, 'modules', struct('name', 'm3', 'task', 'medium')),     'unknown task'
+    'kind',        @(p) add(p, 'interfaces', struct('name', 'x', 'kind', 'XYZ')),      'unknown kind'
+    'DI freq',     @(p) add(p, 'interfaces', struct('name', 'x', 'kind', 'DI', 'freq', 10)), 'freq: unknown field'
+    'PWMO freq',   @(p) add(p, 'interfaces', struct('name', 'x', 'kind', 'PWMO', 'safe', 0)), 'freq: missing'
+    'PWMO safe',   @(p) add(p, 'interfaces', struct('name', 'x', 'kind', 'PWMO', 'freq', 10, 'safe', 150)), 'safe: must be a number in [0, 100]'
+    'DO init',     @(p) add(p, 'interfaces', struct('name', 'x', 'kind', 'DO', 'init', 1)), 'true or false'
+    'CNT edge',    @(p) add(p, 'interfaces', struct('name', 'x', 'kind', 'CNT', 'edge', 'up', 'max_freq', 1)), 'rising / falling / both'
+    'io -> io',    @(p) conn(p, 'io.start_btn', 'io.status_led'),                     'connects two interfaces'
+    'two prod',    @(p) conn(p, 'io.temp_in', 'temp_scale.temp_in'),                  'already has a producer'
+    'type',        @(p) conn(setfield(p, 'connections', p.connections([1 3])), 'io.temp_in', 'heater_ctrl.temp'), 'does not match'
+    'direction',   @(p) conn(p, 'heater_ctrl.temp', 'io.heater_pwm'),                 'cannot be a producer'
+    'out as cons', @(p) conn(p, 'io.temp_in', 'temp_scale.temp'),                     'cannot be a consumer'
+    'no module',   @(p) conn(p, 'nope.x', 'heater_ctrl.temp'),                        'no module "nope"'
+    'no port',     @(p) conn(p, 'temp_scale.nope', 'heater_ctrl.temp'),               'has no port nope'
+    'no iface',    @(p) conn(p, 'io.nope', 'heater_ctrl.temp'),                       'no interface port'
+    'assign',      @(p) setfield(p, 'assign', struct('pico', struct('nope', struct('pin', 2)))), 'no interface "nope"'
+    'assign brd',  @(p) setfield(p, 'assign', struct('uno', struct())),               'unknown board'
+    };
+for k = 1:size(cases, 1)
+    q = cases{k, 2}(p);
+    try
+        tk.validate(q, {}, ports);
+        tc.verifyFail([cases{k, 1} ': accepted']);
+    catch me
+        tc.verifyEqual(me.identifier, 'toolkit:invalid', cases{k, 1});
+        tc.verifySubstring(me.message, cases{k, 3}, cases{k, 1});
+    end
+end
+end
+
+function testEndpointsPwmi(tc)
+p = good_project();
+p.interfaces = {struct('name', 'speed', 'kind', 'PWMI', 'max_freq', 1000, 'timeout', 0.5)};
+e = tk.endpoints(p, struct());
+tc.verifyEqual({e.name}, {'io.speed', 'io.speed_freq', 'io.speed_ok'});
+tc.verifyEqual({e.type}, {'PctScal0p01_u16', 'FreqScal0p1_u32', 'boolean'});
+tc.verifyEqual(unique({e.role}), {'producer'});
+end
+
+function [p, ports] = heater_project()
+% the example of next_steps.md sections 1 and 3, with synthetic module ports
+p = add_task(good_project(), 'slow', 0.1);
+p.modules = {struct('name', 'temp_scale', 'task', 'slow'), struct('name', 'heater_ctrl', 'task', 'fast')};
+p.interfaces = {struct('name', 'temp_in', 'kind', 'AIN'), ...
+    struct('name', 'heater_pwm', 'kind', 'PWMO', 'freq', 1000, 'safe', 0), ...
+    struct('name', 'start_btn', 'kind', 'DI'), ...
+    struct('name', 'status_led', 'kind', 'DO', 'init', false, 'safe', false)};
+p.assign = struct('pico', struct('temp_in', struct('pin', 26)));
+p.connections = {struct('producer', 'io.temp_in', 'consumer', 'temp_scale.temp_in'), ...
+    struct('producer', 'temp_scale.temp', 'consumer', 'heater_ctrl.temp'), ...
+    struct('producer', 'heater_ctrl.heater_pwm', 'consumer', 'io.heater_pwm')};
+pt = @(n, t) struct('name', n, 'type', t, 'dims', '1');
+ports.temp_scale = struct('in', pt('temp_in', 'mUScal0p1_u16'), 'out', pt('temp', 'TempScal0p01_s16'));
+ports.heater_ctrl = struct('in', pt('temp', 'TempScal0p01_s16'), 'out', pt('heater_pwm', 'PctScal0p01_u16'));
+end
+
+function p = add(p, f, s)
+p.(f){end+1} = s;
+end
+
+function p = conn(p, a, b)
+p.connections{end+1} = struct('producer', a, 'consumer', b);
 end
 
 % ------------------------------------------------------------------ arguments, shell quoting
@@ -169,20 +247,8 @@ end
 
 % ------------------------------------------------------------------ toolkit new: scenario
 function testNewScenario(tc)
-r = tempname;
-mkdir(r);
-cleanup = onCleanup(@() rmdir(r, 's'));
-fx = fullfile(r, 'fixture');
-sha = make_fixture(fx);
-dst = fullfile(r, 'my projects', 'heater');                      % a space in the path
-mkdir(fileparts(dst));
+[dst, sha, r] = base_project();
 mb = fullfile(matlabroot, 'bin', 'matlab');
-
-% from the fixture's manager (not on the path of the project being created), default Ref
-m = ['addpath(' q(fullfile(fx, 'manager')) '); toolkit new ' q(dst) ...
-     ' Tasks ''fast:0.01, slow:0.05'' Source ' q(fx)];
-[s, out] = tk.run({mb, '-batch', m});
-tc.assertEqual(s, 0, out);
 
 p = tk.json_read(fullfile(dst, 'project.json'));
 tc.verifyEqual(p.name, 'heater');
@@ -219,6 +285,44 @@ tc.verifyEqual(v.which, fullfile(dst, 'toolkit', 'manager', 'toolkit.m'));
 tc.verifyEqual(v.cache, fullfile(dst, 'work', 'cache'));
 tc.verifyEqual(sort(cellstr(v.sources)), {'heater_gen.sldd'; 'toolkit.sldd'});
 tc.verifyEqual(v.dt, 'Simulink.NumericType', 'a toolkit type resolves through heater.sldd');
+end
+
+function testPhase2Scenario(tc)
+% io / module / connect commands with failure injection, in a copy of the base project
+[dst, ~, r] = base_project();
+work = fullfile(r, 'phase2 copy', 'heater');
+mkdir(fileparts(work));
+tk.run({'cp', '-a', dst, work});
+cleanup = onCleanup(@() rmdir(fileparts(work), 's'));
+m = ['openProject(' q(work) '); manager_scenario(''phase2'')'];
+[s, out] = tk.run({fullfile(matlabroot, 'bin', 'matlab'), '-batch', m});
+tc.verifyEqual(s, 0, out);
+tc.verifySubstring(out, 'manager_scenario phase2: OK');
+end
+
+function [dst, sha, r] = base_project(cmd)
+% one `toolkit new` (fixture repo, default Ref, a space in the path) shared by the scenarios;
+% base_project('clear') deletes it
+persistent b
+if nargin && strcmp(cmd, 'clear')
+    if ~isempty(b) && isfolder(b.r), rmdir(b.r, 's'); end
+    b = [];
+    return
+end
+if isempty(b)
+    r = tempname;
+    mkdir(r);
+    fx = fullfile(r, 'fixture');
+    sha = make_fixture(fx);
+    dst = fullfile(r, 'my projects', 'heater');
+    mkdir(fileparts(dst));
+    m = ['addpath(' q(fullfile(fx, 'manager')) '); toolkit new ' q(dst) ...
+         ' Tasks ''fast:0.01, slow:0.05'' Source ' q(fx)];
+    [s, out] = tk.run({fullfile(matlabroot, 'bin', 'matlab'), '-batch', m});
+    assert(s == 0, 'toolkit new failed:\n%s', out);
+    b = struct('dst', dst, 'sha', sha, 'r', r);
+end
+dst = b.dst; sha = b.sha; r = b.r;
 end
 
 function sha = make_fixture(fx)

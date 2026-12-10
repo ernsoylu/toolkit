@@ -157,6 +157,12 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - `tests/toolkit_manager_test.m`: pure logic and rejections in-process; scenarios in separate
   `matlab -batch` processes on a fixture repo (working tree copied, committed, tag `v0.0.0`),
   never on this project. `toolkit new` closes the current project: never run it in the MCP session.
+- Mutating commands go through `tk.save` (validate, refuse unsaved project dictionaries, one
+  `tk.txn`, then project registration). Failure injection: `TOOLKIT_FAIL_AT=<step>` (`tk.fail_point`).
+- Fast iteration on scenarios: keep one project made by `toolkit new`, `cp -a` it per run, rsync
+  `manager/` and `tests/manager_scenario.m` into the copy's `toolkit/`, run
+  `manager_scenario('phase2')` there in `matlab -batch` (the copy is self-contained: relative
+  submodule and project paths).
 
 ## After changing types or constants
 

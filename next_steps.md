@@ -11,7 +11,8 @@ Status: draft plan (2026-12-06; decisions Q1, Q2, Q3, Q5 recorded the same day),
 for FreeRTOS scheduling and interfaces assigned to pins, and after a third review
 (`critics_codex.md`: time base, I/O ownership, transactions, versions, build identity).
 Spikes S1-S5 done 2026-12-09 (S4 / S5 bench measurements open; results in section 4 and Phase 0).
-Phase 1 (`toolkit new`) done 2026-12-09.
+Phase 1 (`toolkit new`) done 2026-12-09, Phase 2 (dictionaries, modules, interfaces,
+connections) done 2026-12-10.
 
 Scope:
 - **v1, milestone M1:** one Pico project end to end: FreeRTOS SMP, periodic tasks, modules,
@@ -474,7 +475,27 @@ toolkit, the generated files carry the fixture's version marker, `.gitmodules` h
 URL; rejected: non-empty folder, folder name `my-heater` without `Name`, missing git, unknown
 board, non-harmonic tasks, no release tag in the source.
 
-### Phase 2 - dictionaries, config, modules, interfaces, connections
+### Phase 2 - dictionaries, config, modules, interfaces, connections: done 2026-12-10
+
+Built: `tk.kinds` (interface kinds, root ports, settings with defaults / ranges), `tk.validate`
+for modules / interfaces / assignments / connections (ports from the models: `tk.ports`,
+`tk.endpoints`), `tk.write_generated` (`<name>_gen.sldd` entries replaced only when changed, so an
+unchanged project does not rewrite the binary file), `tk.save` (one transaction per command),
+`tk.make_module`, `tk.module` / `tk.io` / `tk.connect`, failure points (`TOOLKIT_FAIL_AT` =
+`project.json` / `model` / `gen.sldd` / `target`); tests: `testValidateConnections`,
+`testEndpointsPwmi`, `testPhase2Scenario` (`tests/manager_scenario.m` in a subprocess on a copy of
+the shared base project). Findings:
+- A ConfigSetRef resolves `ProjectERT_SIL` from `<name>_gen.sldd` reached through `<name>.sldd`.
+- Rollback must close every open dictionary of the project, not only the restored ones: a
+  dictionary that references a restored file keeps the old copy cached ("changed on the disk").
+  So `tk.refuse_unsaved` checks all of them before a transaction.
+- Project registration (`addFile` / `addPath` of a new module) runs after the transaction
+  succeeds: the project definition files are not part of the snapshot.
+- Root-level Inports do not support propagated signal labels (the MAB line rule is for block
+  contents); boilerplate outputs without a matching input get a Constant at the initial value.
+- `exist(name)` rejects names of MATLAB functions (`count`, ...) as new global names, as intended.
+- Not yet: `Discard true` (refusal only), free pins in `io list` (Phase 4 pin rules).
+
 
 1. `sldd/<name>_gen.sldd` written by `generate` (`ProjectERT`, `ProjectERT_SIL`, `Ts_<mod>`),
    referenced from the user dictionary.

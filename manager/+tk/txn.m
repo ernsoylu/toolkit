@@ -1,7 +1,7 @@
 function txn(root, paths, fn)
 %TXN Run fn() as one transaction over PATHS (files or folders, relative to ROOT), next_steps.md
 %   section 4 "Transactions": snapshot them into work/txn first; on any error close the models
-%   and dictionaries loaded from them without saving, delete the files fn created under them,
+%   loaded from them and the project's dictionaries without saving, delete the files fn created under them,
 %   restore the snapshot and rethrow the error.
 snap = fullfile(root, 'work', 'txn');
 if isfolder(snap), rmdir(snap, 's'); end
@@ -24,11 +24,17 @@ catch me
     for m = find_system('type', 'block_diagram')'
         if startsWith(get_param(m{1}, 'FileName'), full), close_system(m{1}, 0); end
     end
-    for k = find(endsWith(paths, '.sldd'))
-        [~, n, e] = fileparts(paths{k});
-        try
-            Simulink.data.dictionary.closeAll([n e], '-discard');
-        catch                                           % not open
+    % every dictionary of the project, not only the restored ones: a dictionary that references a
+    % restored one keeps the old copy cached ("changed on the disk"). tk.refuse_unsaved made sure
+    % none had unsaved changes before the transaction.
+    for pass = 1:3                                      % referencing dictionaries first
+        open = Simulink.data.dictionary.getOpenDictionaryPaths();
+        for f = open(startsWith(open, [root filesep]))'
+            [~, n, e] = fileparts(f{1});
+            try
+                Simulink.data.dictionary.closeAll([n e], '-discard');
+            catch                                       % still referenced: next pass
+            end
         end
     end
     for k = 1:numel(full)
