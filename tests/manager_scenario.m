@@ -7,10 +7,16 @@ function manager_scenario(phase)
 %   step first with a failure injected after every write step (state must be unchanged), then
 %   for real; module update / simulation / code build; user dictionary entry kept by generate;
 %   edit-level rejections.
+%   manager_scenario('phase3'): wrapper generation (next_steps.md Phase 3 checks): counter modules
+%   in two tasks give the S1 transfer sequences through the Rate Transitions, open enum (no zero
+%   member) / vector inputs get their initial values, generate twice leaves every file unchanged,
+%   module models and the user dictionary are never written, Model Advisor layout checks pass;
+%   rejected: a renamed port, a module at a foreign rate, a missing model, C symbol clashes, dims.
 root = char(currentProject().RootFolder);
 cd(root);
 switch phase
     case 'phase2', phase2(root);
+    case 'phase3', phase3(root);
 end
 fprintf('manager_scenario %s: OK\n', phase);
 end
@@ -22,13 +28,17 @@ v = Simulink.Parameter(0.02); v.DataType = 'double';
 addEntry(getSection(usr, 'Design Data'), 'Ts_sensor', v);       % a user entry named like ours
 saveChanges(usr);
 
-w = {'project.json', 'gen.sldd', 'target'};      % write steps of every command
+w = {'project.json', 'gen.sldd', 'wrapper', 'target'};   % write steps of every command
 step(w, 'io', 'add', 'temp_in', 'AIN');
 step(w, 'io', 'add', 'heater_pwm', 'PWMO', 'Freq', '1000');
 step([w {'model'}], 'module', 'add', 'temp_scale', 'Task', 'slow', 'In', 'temp_in:mUScal0p1_u16', ...
     'Out', 'temp:TempScal0p01_s16');
 step([w {'model'}], 'module', 'add', 'heater_ctrl', 'Task', 'fast', 'In', 'temp:TempScal0p01_s16', ...
     'Out', 'heater_pwm:PctScal0p01_u16, on:boolean');
+s0 = state();
+toolkit connect auto                              % no answer (stdin closed): nothing saved
+d = diff_state(s0, state());
+assert(isempty(d), 'connect auto without confirmation changed %s', strjoin(d, ', '));
 step(w, 'connect', 'auto', 'Yes', 'true');
 p = tk.json_read('project.json');
 pairs = cellfun(@(c) [c.producer '>' c.consumer], p.connections, 'UniformOutput', false);
@@ -80,6 +90,124 @@ reject('toolkit:invalid', 'module', 'add', 'm3', 'Task', 'medium');      % unkno
 reject('toolkit:invalid', 'module', 'add', 'm4', 'Task', 'fast', 'In', 'a:double');   % type
 end
 
+function phase3(root)
+p = tk.json_read('project.json');                 % tasks fast 0.01, slow 0.05
+usr = Simulink.data.dictionary.open(fullfile(root, 'sldd', [p.name '.sldd']));
+ed = Simulink.data.dictionary.EnumTypeDefinition;
+appendEnumeral(ed, 'MODE_LOW', 1, '');
+appendEnumeral(ed, 'MODE_HIGH', 2, '');
+removeEnumeral(ed, 1);
+ed.DefaultValue = 'MODE_HIGH';                    % no zero member
+addEntry(getSection(usr, 'Design Data'), 'Mode', ed);
+saveChanges(usr);
+
+toolkit module add fa Task fast In 'seen:IntScal_u16' Out 'echo:IntScal_u16, cnt:IntScal_u16'
+toolkit module add sb Task slow In 'seen:IntScal_u16' Out 'echo:IntScal_u16, cnt:IntScal_u16'
+toolkit module add mx Task fast In 'mode:Mode, v:IntScal_u16[3]' Out 'mode_out:Mode, v_out:IntScal_u16[3]'
+toolkit connect fa.cnt sb.seen
+toolkit connect sb.cnt fa.seen
+counter('fa');
+counter('sb');
+toolkit generate
+
+% generate again: no file changes at all (wrapper, gen.sldd, target, project.json, modules, user dd)
+s0 = state();
+toolkit generate
+d = diff_state(s0, state());
+assert(isempty(d), 'second generate changed %s', strjoin(d, ', '));
+
+% simulation: S1 sequences in both directions, initial values on the open inputs
+w = [p.name '_wrapper'];
+load_system(w);
+for b = {'fa', 'sb', 'mx'}
+    ph = get_param([w '/' b{1}], 'PortHandles');
+    for k = 1:numel(ph.Outport)
+        set_param(ph.Outport(k), 'DataLogging', 'on', 'DataLoggingNameMode', 'Custom', ...
+            'DataLoggingName', sprintf('%s_%d', b{1}, k));
+    end
+end
+out = sim(w, 'StopTime', '0.3');
+close_system(w, 0);
+y = @(n) squeeze(out.logsout.get(n).Values.Data);
+fast = (1:31)';
+slow = (1:7)';
+assert(isequal(double(y('fa_2')), fast) && isequal(double(y('sb_2')), slow), 'counters');
+assert(isequal(double(y('sb_1')), 1 + 5*(slow - 1)), 'fast -> slow: value of the same release');
+assert(isequal(double(y('fa_1')), floor((fast - 1)/5)), 'slow -> fast: one slow period late, 0 first');
+m = y('mx_1');
+v = y('mx_2');
+assert(all(string(m(:)) == "MODE_HIGH") && all(v(:) == 0) && numel(v) == 3*31, ...
+    'open input initial values: %s %s, %s %s', class(m), mat2str(size(m)), class(v), mat2str(size(v)));
+clear out y m v                                   % enum instances block later dictionary reloads
+
+% Model Advisor layout checks on the generated wrapper
+load_system(w);
+r = ModelAdvisor.run(w, {'mathworks.jmaab_v6.jc_0903', 'mathworks.jmaab_v6.db_0032', 'mathworks.jmaab.db_0042'}, ...
+    'DisplayResults', 'None');
+close_system(w, 0);
+c = r{1}.CheckResultObjs;
+bad = c(~strcmp({c.status}, 'Passed'));
+assert(isempty(bad), 'Model Advisor on %s: %s', w, strjoin(strcat({bad.checkID}, ':', {bad.status}), ', '));
+
+% rejections
+f = fullfile(root, 'modules', 'mx', 'mx.slx');
+reject('toolkit:invalid', 'connect', 'mx.v_out', 'sb.seen');            % [3] -> scalar
+load_system(fullfile(root, 'modules', 'sb', 'sb.slx'));
+set_param('sb/seen', 'Name', 'seen2');                                  % renamed connected port
+save_system('sb');
+close_system('sb');
+msg = reject('toolkit:invalid', 'generate');
+assert(contains(msg, 'sb.seen'), 'renamed port: %s', msg);
+load_system(fullfile(root, 'modules', 'sb', 'sb.slx'));
+set_param('sb/seen2', 'Name', 'seen');
+add_block('lib_signal/PI', 'sb/pi', 'T', 'NumScal0p01_s16', 'Ty', 'NumScal0p01_s16', 'Kp', '0', 'Ki', '1', ...
+    'TaskRate', '0.01', 'YMin', '-100', 'YMax', '100', 'Position', [220 400 330 470]);  % left at 10 ms
+try, set_param('sb', 'SimulationCommand', 'update'); catch, end         % mask init: ports
+add_block('simulink/Sources/Constant', 'sb/pi_e', 'Value', '0', 'OutDataTypeStr', 'NumScal0p01_s16', 'Position', [120 400 150 420]);
+add_block('simulink/Sources/Constant', 'sb/pi_r', 'Value', 'false', 'OutDataTypeStr', 'boolean', 'Position', [120 440 150 460]);
+add_block('simulink/Sinks/Terminator', 'sb/pi_t', 'Position', [400 420 420 440]);
+add_line('sb', 'pi_e/1', 'pi/1');
+add_line('sb', 'pi_r/1', 'pi/2');
+add_line('sb', 'pi/1', 'pi_t/1');
+save_system('sb');
+close_system('sb');
+msg = reject('toolkit:rate', 'generate');
+assert(contains(msg, 'pi'), 'foreign rate: %s', msg);
+load_system(fullfile(root, 'modules', 'sb', 'sb.slx'));
+delete_line('sb', 'pi_e/1', 'pi/1');
+delete_line('sb', 'pi_r/1', 'pi/2');
+delete_line('sb', 'pi/1', 'pi_t/1');
+cellfun(@(b) delete_block(['sb/' b]), {'pi', 'pi_e', 'pi_r', 'pi_t'});
+save_system('sb');
+close_system('sb');
+movefile(f, [f '.away']);
+msg = reject('toolkit:invalid', 'generate');
+assert(contains(msg, 'missing'), 'missing model: %s', msg);
+movefile([f '.away'], f);
+toolkit io add speed PWMI MaxFreq 100 Timeout 1
+reject('toolkit:invalid', 'io', 'add', 'speed_freq', 'DI');              % C symbol of speed's port
+toolkit generate
+end
+
+function counter(m)
+% replace the boilerplate Constant of output cnt by a step counter 1, 2, 3 ...
+load_system(m);
+delete_line(m, 'cnt_src/1', 'cnt/1');
+delete_block([m '/cnt_src']);
+add_block('simulink/Sources/Constant', [m '/one'], 'Value', '1', 'OutDataTypeStr', 'IntScal_u16', ...
+    'SampleTime', ['Ts_' m], 'Position', [300 300 330 320]);
+add_block('simulink/Math Operations/Sum', [m '/cnt_add'], 'Inputs', '++', 'IconShape', 'rectangular', ...
+    'OutDataTypeStr', 'IntScal_u16', 'AccumDataTypeStr', 'IntScal_u32', 'Position', [380 290 410 340]);
+add_block('simulink/Discrete/Unit Delay', [m '/cnt_z'], 'InitialCondition', '0', 'SampleTime', ['Ts_' m], ...
+    'Position', [380 360 410 390], 'Orientation', 'left');
+add_line(m, 'one/1', 'cnt_add/1');
+add_line(m, 'cnt_z/1', 'cnt_add/2');
+add_line(m, 'cnt_add/1', 'cnt_z/1');
+add_line(m, 'cnt_add/1', 'cnt/1');
+save_system(m);
+close_system(m);
+end
+
 function step(tags, varargin)
 % the command fails after each write step TAG with the state unchanged, then succeeds
 for t = tags
@@ -101,12 +229,13 @@ end
 toolkit(varargin{:});
 end
 
-function reject(id, varargin)
+function msg = reject(id, varargin)
 try
     toolkit(varargin{:});
     error('scenario:accepted', 'toolkit %s was accepted', strjoin(varargin, ' '));
 catch me
     assert(strcmp(me.identifier, id), 'toolkit %s: %s (%s)', strjoin(varargin, ' '), me.identifier, me.message);
+    msg = me.message;
 end
 end
 

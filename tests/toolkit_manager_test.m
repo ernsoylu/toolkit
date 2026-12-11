@@ -136,6 +136,48 @@ tc.verifyEqual({e.type}, {'PctScal0p01_u16', 'FreqScal0p1_u32', 'boolean'});
 tc.verifyEqual(unique({e.role}), {'producer'});
 end
 
+function testWiring(tc)
+[p, ports] = heater_project();                    % fast 0.01, slow 0.1; section 1 example
+w = tk.wiring(p, ports);
+e = containers.Map(strcat({w.edges.src}, '>', {w.edges.dst}), {w.edges.rt});
+tc.verifyEqual(double(e.Count), 3);
+tc.verifyFalse(e('io.temp_in>temp_scale.temp_in'), 'input at its owner task rate');
+tc.verifyTrue(e('temp_scale.temp>heater_ctrl.temp'), 'slow -> fast');
+tc.verifyFalse(e('heater_ctrl.heater_pwm>io.heater_pwm'), 'outport at its producer rate');
+tc.verifyEqual(w.owner.temp_in, 2);
+tc.verifyEmpty(w.unused_out);
+tc.verifyEmpty(w.open_in);
+tc.verifyEqual({w.undriven.name}, {'io.status_led'});
+tc.verifyEqual({w.unowned.name}, {'io.start_btn'});
+% build-level findings are warnings at generate
+q = add(p, 'modules', struct('name', 'mon', 'task', 'fast'));
+ports.mon = struct('in', struct('name', 'temp_in', 'type', 'mUScal0p1_u16', 'dims', '1'), 'out', struct('name', {}, 'type', {}, 'dims', {}));
+q = conn(q, 'io.temp_in', 'mon.temp_in');
+q = add_task(q, 'idle', 0.2);
+w = tk.wiring(q, ports);
+tc.verifyEqual(w.owner.temp_in, 1, 'owner = fastest consumer task');
+tc.verifyTrue(any(contains(w.warnings, 'consumed by tasks fast, slow')));
+tc.verifyTrue(any(contains(w.warnings, 'task idle has no module')));
+e = containers.Map(strcat({w.edges.src}, '>', {w.edges.dst}), {w.edges.rt});
+tc.verifyTrue(e('io.temp_in>temp_scale.temp_in'), 'slow consumer of a fast-owned input');
+% a cycle inside one task; across tasks it is fine (Rate Transition)
+q = p;
+q.modules{1}.task = 'fast';
+ports2 = ports;
+ports2.heater_ctrl.out(end+1) = struct('name', 'back', 'type', 'mUScal0p1_u16', 'dims', '1');
+q.connections{1} = struct('producer', 'heater_ctrl.back', 'consumer', 'temp_scale.temp_in');
+tc.verifyError(@() tk.wiring(q, ports2), 'toolkit:invalid');
+q.modules{1}.task = 'slow';
+w = tk.wiring(q, ports2);
+tc.verifyEqual(sum([w.edges.rt]), 2);
+% C symbols: PWMI speed emits speed_freq
+q = add(p, 'interfaces', struct('name', 'speed', 'kind', 'PWMI', 'max_freq', 100, 'timeout', 1));
+q = add(q, 'interfaces', struct('name', 'speed_freq', 'kind', 'DI'));
+tc.verifyError(@() tk.wiring(q, ports), 'toolkit:invalid');
+q = add(p, 'interfaces', struct('name', 'vTaskDelay', 'kind', 'DI'));
+tc.verifyError(@() tk.wiring(q, ports), 'toolkit:invalid');
+end
+
 function [p, ports] = heater_project()
 % the example of next_steps.md sections 1 and 3, with synthetic module ports
 p = add_task(good_project(), 'slow', 0.1);
@@ -289,15 +331,25 @@ end
 
 function testPhase2Scenario(tc)
 % io / module / connect commands with failure injection, in a copy of the base project
+scenario(tc, 'phase2');
+end
+
+function testPhase3Scenario(tc)
+% wrapper generation: S1 transfer sequences, initial values, idempotence, Model Advisor, rejections
+scenario(tc, 'phase3');
+end
+
+function scenario(tc, phase)
+% manager_scenario(phase) in a separate MATLAB, on a copy of the base project
 [dst, ~, r] = base_project();
-work = fullfile(r, 'phase2 copy', 'heater');
+work = fullfile(r, [phase ' copy'], 'heater');
 mkdir(fileparts(work));
 tk.run({'cp', '-a', dst, work});
 cleanup = onCleanup(@() rmdir(fileparts(work), 's'));
-m = ['openProject(' q(work) '); manager_scenario(''phase2'')'];
+m = ['openProject(' q(work) '); manager_scenario(''' phase ''')'];
 [s, out] = tk.run({fullfile(matlabroot, 'bin', 'matlab'), '-batch', m});
 tc.verifyEqual(s, 0, out);
-tc.verifySubstring(out, 'manager_scenario phase2: OK');
+tc.verifySubstring(out, ['manager_scenario ' phase ': OK']);
 end
 
 function [dst, sha, r] = base_project(cmd)

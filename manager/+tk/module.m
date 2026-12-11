@@ -51,13 +51,13 @@ function s = parse_ports(txt, field, sec)
 s = struct('name', {}, 'type', {}, 'dims', {});
 if isempty(strtrim(txt)), return; end
 for part = strtrim(strsplit(txt, ','))
-    t = regexp(part{1}, '^(\w+)\s*:\s*([\w]+)\s*(?:\[(\d+)\])?$', 'tokens', 'once');
+    t = regexp(part{1}, '^(\w+)\s*:\s*(\w+)\s*(\[\d+\])?$', 'tokens', 'once');   % a group nested in (?:..)? is never returned
     if isempty(t)
         error('toolkit:usage', '%s: "%s" is not name:Type or name:Type[n].', field, part{1});
     end
     tk.check_name(t{1}, sprintf('%s %s', field, t{1}), false);
-    if numel(t) < 3 || isempty(t{3}), t{3} = '1'; end
+    if numel(t) < 3 || isempty(t{3}), t{3} = '[1]'; end   % an unmatched optional group is dropped
     s(end+1) = struct('name', t{1}, 'type', tk.port_type(t{2}, sec, sprintf('%s %s', field, t{1})), ...
-        'dims', t{3}); %#ok<AGROW>
+        'dims', t{3}(2:end-1)); %#ok<AGROW>
 end
 end

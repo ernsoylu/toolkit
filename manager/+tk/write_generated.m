@@ -1,6 +1,8 @@
-function write_generated(proj, root, p)
+function w = write_generated(root, p)
 %WRITE_GENERATED Rewrite the generated files from project.json (called inside a transaction):
-%   sldd/<name>_gen.sldd (Ts_<mod>, ProjectERT_SIL, ProjectERT) and target/<t>/README.md.
+%   sldd/<name>_gen.sldd (Ts_<mod>, ProjectERT_SIL, ProjectERT), wrapper/<name>_wrapper.slx
+%   and target/<t>/README.md. Returns the wiring (tk.wiring). Registration in the project:
+%   tk.register_generated, after the transaction (the project definition is not snapshotted).
 %   The dictionary is owned entirely by generate: stale entries are deleted, changed ones
 %   replaced, unchanged ones left alone (no binary churn in git when nothing changed).
 ver = tk.version();
@@ -42,11 +44,16 @@ put(cs, struct('ProjectERT_SIL', sil, 'ProjectERT', tgt), ...
 if dd.HasUnsavedChanges, saveChanges(dd); end
 tk.fail_point('gen.sldd');
 
+% ---- wrapper (module ports read now: a module may have been created in this transaction)
+ports = tk.ports(root, p);
+w = tk.wiring(p, ports);
+tk.wrapper(root, p, ports, w);
+tk.fail_point('wrapper');
+
 % ---- target README
 f = fullfile(root, 'target', t, 'README.md');
 if ~isfolder(fileparts(f)), mkdir(fileparts(f)); end
 tk.template(fullfile(t, 'README.md'), f, struct('header', hdr, 'board', p.board, 'name', p.name));
-if isempty(findFile(proj, f)), addFile(proj, f); end
 tk.fail_point('target');
 end
 

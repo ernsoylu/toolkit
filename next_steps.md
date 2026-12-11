@@ -12,7 +12,7 @@ for FreeRTOS scheduling and interfaces assigned to pins, and after a third revie
 (`critics_codex.md`: time base, I/O ownership, transactions, versions, build identity).
 Spikes S1-S5 done 2026-12-09 (S4 / S5 bench measurements open; results in section 4 and Phase 0).
 Phase 1 (`toolkit new`) done 2026-12-09, Phase 2 (dictionaries, modules, interfaces,
-connections) done 2026-12-10.
+connections) and Phase 3 (wrapper generation) done 2026-12-10.
 
 Scope:
 - **v1, milestone M1:** one Pico project end to end: FreeRTOS SMP, periodic tasks, modules,
@@ -286,7 +286,7 @@ editing state: only malformed references are edit errors.
 | Project link | `addReference(proj, 'toolkit', 'relative')` | Toolkit path, startup and dictionaries come from the referenced project; models reference `toolkit.sldd` by file name as today. |
 | Dictionaries | `sldd/<name>.sldd` is user-owned (created once by `new`, references `toolkit.sldd` and `<name>_gen.sldd`); `sldd/<name>_gen.sldd` is owned entirely by `generate` (`Ts_<mod>`, `ProjectERT`, `ProjectERT_SIL`) and rewritten as a whole. Models link `<name>.sldd` | Exact ownership: `generate` never touches a user entry (a user's `Ts_sensor` is safe), and pruning stale generated entries needs no name rule. |
 | Interfaces vs pins | Two layers in `project.json`: `interfaces` (board-independent, become wrapper root ports) and `assign.<board>` (pin + electrical settings, only in `io_map.c`). `generate` accepts unassigned interfaces; `build` needs all of them assigned. `io list` shows each interface with its assignment and the free pins of the active board that fit its kind | Design and simulate before the pins are chosen; another board = another assignment set, the models and the wrapper do not change; one place for pin rules. v2 devices provide interfaces the same way (section 7). |
-| Wrapper | Rate-based multitasking model `<name>_wrapper` (`EnableMultiTasking = on`): root ports = interfaces, each root inport with `SampleTime = Ts` of its owner task, each root outport driven at the rate of its producer (port Description: kind + assignment, e.g. `PWMO 1000 Hz, GP15`), `ExportedGlobal` via code mappings. ERT generates one `<name>_wrapper_step<i>()` per rate, `i` = task index fastest first; `step0` also advances the rate counters the Rate Transitions use. Every task must hold at least one module (build level), else its rate disappears and the indices shift; `generate` checks the task -> step mapping against the compiled sample times. Recreated from `project.json` by every `generate` | S1: an export-function wrapper rejects Rate Transition blocks at its root, and direct lines between its functions generate shared globals that a preempting task reads mid-update (not deterministic, can tear). A rate-based multitasking wrapper keeps the Rate Transitions and generates the standard ERT multitasking code. |
+| Wrapper | Rate-based multitasking model `<name>_wrapper` (`EnableMultiTasking = on`): root ports = interfaces, each root inport with `SampleTime = Ts` of its owner task, each root outport driven at the rate of its producer (port Description: kind + settings, e.g. `PWMO freq=1000 safe=0`; no pin, so assigning a pin changes only the target files), `ExportedGlobal` via code mappings. ERT generates one `<name>_wrapper_step<i>()` per rate, `i` = task index fastest first; `step0` also advances the rate counters the Rate Transitions use. Every task must hold at least one module (build level), else its rate disappears and the indices shift; `generate` checks the task -> step mapping against the compiled sample times. Recreated from `project.json` by every `generate` | S1: an export-function wrapper rejects Rate Transition blocks at its root, and direct lines between its functions generate shared globals that a preempting task reads mid-update (not deterministic, can tear). A rate-based multitasking wrapper keeps the Rate Transitions and generates the standard ERT multitasking code. |
 | Modules | Rate-based single-rate models (`modules/<mod>/<mod>.slx`) placed as plain Model blocks; the module's rate comes from its inports (`SampleTime = Ts_<mod>`), so a module also simulates on its own | Toolkit blocks set explicit sample times (lib_signal `TaskRate` on inports, timer charts `ChartUpdate = DISCRETE`, `SampleTime = TaskTs`): they work unchanged in rate-based models (S1: PI and TON correct at 10 and 50 ms). |
 | Module rate | `Ts_<mod>` in `<name>_gen.sldd`, written from the module's task. Convention (module README + boilerplate annotation): every rate-dependent block uses `TaskRate = Ts_<mod>` (lib_signal / lib_timers default to the literal `0.01`). `generate` compiles each module: `Simulink.BlockDiagram.getSampleTimes` must list exactly one discrete rate, `Ts_<mod>` (plus constant); otherwise it fails naming the top-level blocks whose compiled sample time differs. It never edits user logic | S1: a PI left at `0.01` in a 50 ms module compiles without complaint on its own and makes the module multi-rate; the wrapper rejects it only by accident (a root-inport GCD error) when the PI sits right behind an inport. Moving a module to another task changes `Ts_<mod>` only, so a block left at a literal rate must be caught, not silently "fixed". |
 | Wiring | Explicit `connections` in `project.json` (Q5 decided): `generate` draws exactly the saved pairs. Unconnected module input -> Constant with the port's own initial value (below) + warning; unused module output -> Terminator. `generate` prints the full wiring table (connected, open inputs, unused outputs, undriven output interfaces, unowned inputs). `connect auto` proposes name matches for the user to save | The wiring is reviewable in one file and in git diffs; a rename never rewires silently; name matching stays a convenience, not a rule. |
@@ -519,7 +519,31 @@ is accepted (edit level) and reported by `build`; rejected: duplicate global nam
 `io`, unknown kind, `Freq` on a DI, `io remove` of a connected interface without `Cascade`,
 `io.start_btn -> io.status_led`.
 
-### Phase 3 - wrapper generation (`toolkit generate`)
+### Phase 3 - wrapper generation (`toolkit generate`): done 2026-12-10
+
+Built: `tk.wiring` (pure: edges with a Rate Transition flag, input owners = fastest consuming
+task, open inputs / unused outputs / undriven outputs / unread inputs, build-level warnings, cycle
+check inside a task, dataflow depth for the layout, generated C symbol clashes), `tk.wrapper` (the
+wrapper as a plan of blocks and lines; its hash goes in the model Description and an unchanged plan
+leaves the file alone; built in `work/gen_tmp`; cross-task edges as local Goto / From + Rate
+Transition; root ports `ExportedGlobal`), `tk.rates` (each module compiled: top-level blocks at a
+rate other than its task are named; wrapper rates -> `step<i>` per task), `tk.register_generated`.
+Every mutating command regenerates the wrapper; `generate` adds the rate checks and prints the
+wiring table. Tests: `testWiring`, `testPhase3Scenario`. Findings:
+- MATLAB `regexp` never returns a group nested in an optional non-capturing group
+  (`(?:\[(\d+)\])?`): Phase 2 created vector ports as scalars. Fixed; the scenario now checks a
+  `[3]` port end to end.
+- `addFile` inside a transaction changes the project definition, which the snapshot does not
+  cover (a failure left it changed): registration only after success, for generated files too.
+- `new_system` of the wrapper while its old file is on the path warns `MdlFileShadowing`:
+  silenced around the rebuild only.
+- The generated wrapper reproduces the S1 sequences (fast -> slow: value of the same release;
+  slow -> fast: one slow period late, 0 first); a second `generate` changes no byte in the
+  project; jc_0903 / db_0032 / db_0042 pass on the wrapper.
+- `connect auto` without an answer (stdin closed in `-batch`) saves nothing.
+- Not yet: "assigning a pin changes only the target files" needs `io assign` (Phase 4); the wrapper
+  side holds by construction (no pin in the wrapper).
+
 
 1. Edit validation; read ports from the module models; compiled-rate check of every module;
    compute the wiring table, the ownership of every input interface and the generated symbol set;

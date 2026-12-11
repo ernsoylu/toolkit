@@ -63,5 +63,6 @@ a.HorizontalAlignment = 'left';
 n = numel(strsplit(txt, newline));
 a.Position = [20 -20-14*n 600 -20];
 save_system(mod, fullfile(d, [mod '.slx']));
+addpath(d);                                        % the wrapper reads its ports in this transaction
 tk.fail_point('model');
 end

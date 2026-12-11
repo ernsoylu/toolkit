@@ -8,15 +8,18 @@ if nargin < 6, extraFn = []; end
 if nargin < 7, registerFn = []; end
 skip = {};
 if iscell(newNames), skip = newNames; end
-tk.validate(p, newNames, tk.ports(root, p, skip));
+ports = tk.ports(root, p, skip);
+tk.validate(p, newNames, ports);
+tk.wiring(p, ports);                                % cycles, C symbols: before writing
 tk.refuse_unsaved(root, p);
 paths = [{'project.json', fullfile('sldd', [p.name '_gen.sldd']), 'wrapper', 'target'}, extraPaths];
     function step()
         tk.json_write(fullfile(root, 'project.json'), p);
         tk.fail_point('project.json');
         if ~isempty(extraFn), extraFn(); end
-        tk.write_generated(proj, root, p);
+        tk.write_generated(root, p);
     end
 tk.txn(root, paths, @step);
+tk.register_generated(proj, root, p);
 if ~isempty(registerFn), registerFn(); end
 end

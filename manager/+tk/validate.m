@@ -112,8 +112,9 @@ for k = 1:numel(p.connections)
     f = sprintf('connections{%d}', k);
     c = p.connections{k};
     fields(c, {'producer', 'consumer'}, {'producer', 'consumer'}, [f '.']);
-    a = endpoint(e, c.producer, 'producer', [f '.producer'], p);
-    z = endpoint(e, c.consumer, 'consumer', [f '.consumer'], p);
+    g = sprintf('%s (%s -> %s)', f, to_text(c.producer), to_text(c.consumer));   % names the connection
+    a = endpoint(e, c.producer, 'producer', [g ' producer'], p);
+    z = endpoint(e, c.consumer, 'consumer', [g ' consumer'], p);
     if isempty(a.owner) && isempty(z.owner)
         bad('%s: %s -> %s connects two interfaces; no task would run it (put a module in between)', f, a.name, z.name);
     end

@@ -161,8 +161,12 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   `tk.txn`, then project registration). Failure injection: `TOOLKIT_FAIL_AT=<step>` (`tk.fail_point`).
 - Fast iteration on scenarios: keep one project made by `toolkit new`, `cp -a` it per run, rsync
   `manager/` and `tests/manager_scenario.m` into the copy's `toolkit/`, run
-  `manager_scenario('phase2')` there in `matlab -batch` (the copy is self-contained: relative
-  submodule and project paths).
+  `manager_scenario('phase2')` / `('phase3')` there in `matlab -batch` (the copy is self-contained:
+  relative submodule and project paths).
+- Project registration (`addFile` / `addPath`) only after a transaction succeeds: the project
+  definition is not snapshotted (`tk.register_generated`).
+- MATLAB `regexp` drops a group nested in an optional non-capturing group (`(?:\[(\d+)\])?`):
+  make the optional group itself capturing.
 
 ## After changing types or constants
 
