@@ -273,11 +273,19 @@ fault = [false; abs(diff(u)) > maxd];
 end
 
 function y = pictl(e, r, kp, ki, ymin, ymax)
-% P = round(e*kp), A = sat(A + e*ki(1)) in units of 1/ki(2), A = 0 on reset, I = round(A/ki(2))
+% P = round(e*kp), A = sat(A + e*ki(1)) in units of 1/ki(2), A = 0 on reset, I = round(A/ki(2));
+% conditional integration: A holds while P + I would be beyond a limit with e pushing into it
 A = 0; y = zeros(size(e));
 for k = 1:numel(e)
-    if r(k), A = 0; else, A = min(max(A + e(k)*ki(1), ymin*ki(2)), ymax*ki(2)); end
-    y(k) = min(max(rnd(e(k)*kp(1), kp(2)) + rnd(A, ki(2)), ymin), ymax);
+    p = rnd(e(k)*kp(1), kp(2));
+    if r(k)
+        A = 0;
+    else
+        An = min(max(A + e(k)*ki(1), ymin*ki(2)), ymax*ki(2));
+        v = p + rnd(An, ki(2));
+        if ~((v > ymax && e(k) > 0) || (v < ymin && e(k) < 0)), A = An; end
+    end
+    y(k) = min(max(p + rnd(A, ki(2)), ymin), ymax);
 end
 end
 

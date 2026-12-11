@@ -752,7 +752,7 @@ match the step; the others inherit their sample time. All blocks work element-wi
 | `LinearScale` | u -> y | `y = (u - Offset) * Gain`, rounded half away from zero, saturated to Ty (e.g. ADC counts -> physical value) | T, Ty, Gain (Ty per T), Offset (units of T) |
 | `RangeCheck` | u -> y, fault | `fault = u < Lo OR u > Hi`, `y = fault ? Subst : u` | Lo, Hi, Subst |
 | `GradientCheck` | u -> fault | `fault = \|u - u(k-1)\| > MaxRate*TaskRate`, never in the first step | MaxRate [unit/s], TaskRate |
-| `PI` | e, R -> y | `y = sat(Kp*e + I)`, `I = sat(I + Ki*TaskRate*e)` in [YMin, YMax] (anti-windup by clamping), R: I = 0 | T, Ty, Kp, Ki [1/s], TaskRate, YMin, YMax |
+| `PI` | e, R -> y | `y = sat(Kp*e + I)`, `I = sat(I + Ki*TaskRate*e)` in [YMin, YMax], held while `Kp*e + I` is beyond a limit and e pushes into it (anti-windup by conditional integration), R: I = 0 | T, Ty, Kp, Ki [1/s], TaskRate, YMin, YMax |
 | `LimitedIntegrator` | u, R -> y | `y = sat(y + K*TaskRate*u, Lo, Hi)`, R: y = IC | T, Ty, K [1/s], TaskRate, Lo, Hi, IC |
 | `SignalQualifier` | u, fresh, ok -> y, q, age | good = fresh AND ok: y = u, `VALID`, age 0; else age + 1: `NOT_AVAILABLE` (y = Subst) before the first good sample, `VALID` (last good value) while age <= Timeout, `SUBSTITUTED` (last good value held) while age <= Timeout + Hold, then `INVALID` (y = Subst); recovers on the next good sample | T, Timeout [s], Hold [s], Subst, TaskRate |
 

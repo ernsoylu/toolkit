@@ -3,6 +3,30 @@
 Format: one section per release, newest first. Interface changes (types, constants, enums,
 block behaviour visible to a consumer) are marked **interface**.
 
+## Unreleased
+
+### Changed
+- **interface** `lib_signal/PI`: anti-windup by conditional integration. The integrator holds
+  while `Kp*e + I` is beyond YMin / YMax and e pushes further into that limit (before: only
+  clamped to the output range, so it still wound up while P saturated the output and recovered
+  slowly). Output differs after saturation; with Kp = 0 it is unchanged. Signal baselines and
+  `temp_control` expected outputs regenerated.
+- GitHub CI runs `buildtool ci`, the part of `buildtool check` that needs no Coder / Coverage
+  licence (MIL, model checks, manager in-process tests). It failed on every run before. SIL,
+  code checks, coverage and the manager scenarios run with `buildtool check` on a licensed machine.
+
+### Fixed
+- Firmware: the deadline monitor faulted when the 32-bit run counter wrapped (49.7 days at a
+  1 ms task); now wrap-safe (`io_deadline_missed`, test `testDeadlineMath`).
+- Firmware: a HardFault on core1 left core0 writing outputs until the watchdog reset; it now
+  latches the fault and core0 puts outputs back to safe after a write in flight.
+- Firmware: `configASSERT` was compiled out (Release build, `NDEBUG`); now always on, handled
+  like a HardFault, cause shown by `d` after the reset.
+- `lib_signal`: LowPassPT1 rejects a Tau that rounds more than 5 % off; GradientCheck rejects a
+  MaxRate below one step per task step (test `testSignalTimeQuantisation`).
+- `buildtool regenerate` restores only the files its builders deleted; `tk.txn` keeps a snapshot
+  left by a crash and refuses (`toolkit:txnPending`) instead of deleting it.
+
 ## v0.2.0 (2026-12-11)
 
 Milestone M2 of the project manager (`next_steps.md`): interface kinds PWMI / CNT / ENC,

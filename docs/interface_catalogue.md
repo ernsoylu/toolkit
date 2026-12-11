@@ -868,7 +868,7 @@ Tested by: signal_test/MA_a, signal_test/MA_b, signal_test/MA_c, signal_test/MA_
 
 ### `lib_signal/PI`
 
-PI controller with anti-windup by clamping: y = sat(P + I, YMin, YMax), P = Kp * e, I(k) = sat(I(k-1) + Ki * TaskRate * e, YMin, YMax); R: I = 0. Gains in units of Ty per unit of T (Ki per second). Exact integrator: A = sum of e * KIN on stored integers, I = A / KID rounded (no lost small increments). Kp, Ki*TaskRate as n/d (mask error if not within 1e-4). int32 / uint32, no 64-bit.
+PI controller with anti-windup by conditional integration: y = sat(P + I, YMin, YMax), P = Kp * e, I(k) = sat(I(k-1) + Ki * TaskRate * e, YMin, YMax), except I(k) = I(k-1) while P + I(k) is beyond YMax with e > 0 or below YMin with e < 0 (no windup into the limit); R: I = 0. Gains in units of Ty per unit of T (Ki per second). Exact integrator: A = sum of e * KIN on stored integers, I = A / KID rounded (no lost small increments). Kp, Ki*TaskRate as n/d (mask error if not within 1e-4). int32 / uint32, no 64-bit.
 
 | Parameter | Prompt | Default |
 |---|---|---|
