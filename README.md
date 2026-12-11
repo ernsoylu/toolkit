@@ -133,7 +133,7 @@ Linux only. Each command checks the tools of its own level, so model work and CI
 | Flash | + `udevadm`, `lsblk`, `udisksctl`, one RP2040 on USB | `flash` |
 
 ```matlab
-% once: this repository on the MATLAB path (its manager/ folder), or the toolkit project open
+% once, with no project open: addpath('<this repository>/manager')
 toolkit new ~/work/heater Board pico Tasks 'fast:0.01, slow:0.1'
 % in the new project (it opens by itself):
 toolkit io add temp_in AIN                      % interfaces: what the application needs
@@ -153,8 +153,10 @@ toolkit flash             % flashes the last build if it still matches the proje
 (MATLAB command syntax). Every command that changes the project is one transaction: after an
 error nothing has changed.
 
-- Boards: `pico`, `rp2040_zero`; `esp8266` holds interfaces, models and wrapper only (`build`
-  not implemented yet). Interface kinds: `DI`, `DO`, `AIN` (pin voltage in mV), `PWMO` (duty in
+- Boards: `pico`, `rp2040_zero`; `esp8266` holds interfaces, models and wrapper only
+  (`io assign`, `build`, `flash`: toolkit:notImplemented; `generate` sets its device in
+  `ProjectERT`). Switch boards by editing `board` in `project.json`: each board keeps its own pins
+  (`assign.<board>`). Interface kinds: `DI`, `DO`, `AIN` (pin voltage in mV), `PWMO` (duty in
   %), `PWMI` (duty, frequency and a valid flag; edge interrupts on core1), `CNT` (pulses since the
   previous run of its task; rising / falling / both edges), `ENC` (quadrature A/B on two adjacent
   pins, x4, counts since the previous run, positive = A leads B). `CNT` and `ENC` use one PIO state

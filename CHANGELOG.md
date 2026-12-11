@@ -16,6 +16,14 @@ block behaviour visible to a consumer) are marked **interface**.
 - `toolkit update [Ref] [Source] [NoFirmware]`: moves the toolkit submodule and builds the project
   with the new toolkit in a fresh MATLAB; git rollback on failure (needs a committed project).
   Test `testPhase6Scenario`.
+- Board `esp8266` placeholder: `generate` gives `ProjectERT` the ESP8266 device settings (Generic
+  32-bit, gradual underflow, as the PIL target); `io assign` / `build` / `flash` raise
+  toolkit:notImplemented. Test `testPhase7Scenario`.
+
+### Fixed
+- `toolkit new` with a project open (e.g. the toolkit project) failed after creating the folder:
+  creating the new project closed the open one and took the toolkit off the path. It now refuses
+  first (toolkit:projectOpen) and says how to run it.
 
 ## v0.1.0 (2026-12-11)
 

@@ -51,6 +51,11 @@ switch lower(char(sub))
         n = pos{1};
         i = find(cellfun(@(x) strcmp(x.name, n), p.interfaces), 1);
         if isempty(i), error('toolkit:invalid', 'io: no interface "%s".', n); end
+        b = tk.boards(o.Board);
+        if isempty(b), error('toolkit:invalid', 'io assign: unknown board "%s".', o.Board); end
+        if strcmp(b.target, 'esp8266')
+            error('toolkit:notImplemented', 'io assign: ESP8266 target: not implemented yet, models and wrapper are ready.');
+        end
         pin = regexp(pos{2}, '^(?:GP)?(\d+)$', 'tokens', 'once', 'ignorecase');
         if isempty(pin), error('toolkit:usage', 'io assign: pin "%s" is not GP<n> or <n>.', pos{2}); end
         s = struct('pin', str2double(pin{1}));
@@ -65,7 +70,6 @@ switch lower(char(sub))
             end
             s.(opt{r, 2}) = convert(v, kd.aset{j, 2}, opt{r, 1});
         end
-        if isempty(tk.boards(o.Board)), error('toolkit:invalid', 'io assign: unknown board "%s".', o.Board); end
         if ~isfield(p.assign, o.Board), p.assign.(o.Board) = struct(); end
         p.assign.(o.Board).(n) = s;
         tk.save(proj, root, p, {});

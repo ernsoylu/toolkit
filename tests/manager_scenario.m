@@ -22,6 +22,10 @@ function manager_scenario(phase)
 %   the submodule with a revision B (tag v0.0.1) and a revision that breaks generate (tag broken):
 %   a dirty submodule / project is refused and left as it is; A -> B builds and every generated
 %   file names v0.0.1; the broken update leaves the project on B, unchanged, and still building.
+%   manager_scenario('phase7'): the ESP8266 placeholder (next_steps.md Phase 7 checks), with the
+%   RP2040 tools hidden: switching board pico -> esp8266 by editing project.json keeps the pico pins,
+%   generate gives the ESP8266 ProjectERT; io assign / build / flash raise toolkit:notImplemented;
+%   back on pico the target code builds; toolkit new Board esp8266 (closes this project, last).
 %   manager_scenario('bench'): Phase 5 on a wired RP2040 (GP15 -> GP3, GP6, GP7; GP13 -> GP4;
 %   GP14 -> GP5): a 2 kHz 25 % PWMO into a CNT and a PWMI, a DO quadrature pattern (400 steps
 %   forward, 200 back) into an ENC, the same PWMO into a PWMI limited to 100 Hz (blocks, then
@@ -33,6 +37,7 @@ switch phase
     case 'phase3', phase3(root);
     case 'bench',  bench(root);
     case 'phase6', phase6(root);
+    case 'phase7', phase7(root);
     otherwise,     phase4(root, phase);
 end
 fprintf('manager_scenario %s: OK\n', phase);
@@ -352,6 +357,65 @@ assert(strcmp(git('-C', sub, 'rev-parse', 'HEAD'), B), 'submodule not back on B'
 assert(isempty(git('-C', root, 'status', '--porcelain')), 'project changed: %s', git('-C', root, 'status', '--porcelain'));
 markers(root, 'v0.0.1', 'v0.0.0');
 toolkit build NoFirmware true
+end
+
+function phase7(root)
+for v = {'PICO_SDK_PATH', 'FREERTOS_KERNEL_PATH', 'RP2040_GCC_BIN'}
+    setenv(v{1}, fullfile(tempdir, 'no_rp2040_tools'));
+end
+toolkit io add status_led DO
+toolkit io add temp_in AIN
+toolkit module add blinker Task fast In 'temp_in:mUScal0p1_u16' Out 'status_led:boolean'
+toolkit module add keeper Task slow Out 'keeper_out:boolean'
+toolkit connect auto Yes true
+toolkit io assign status_led GP25
+toolkit io assign temp_in GP26
+board('esp8266');
+toolkit generate
+assert(isfile(fullfile(root, 'target', 'esp8266', 'README.md')), 'no target/esp8266/README.md');
+device(root, 'Generic->32-bit Embedded Processor', 'GradualUnderflow');
+t = evalc('toolkit io list');
+assert(contains(t, 'pin (esp8266)') && contains(t, 'status_led'), 'io list: %s', t);
+for c = {{'io', 'assign', 'status_led', 'GP2'}, {'build'}, {'build', 'NoFirmware', 'true'}, {'flash'}}
+    msg = reject('toolkit:notImplemented', c{1}{:});
+    assert(contains(msg, 'models and wrapper are ready'), '%s: %s', strjoin(c{1}, ' '), msg);
+end
+p = tk.json_read('project.json');
+assert(p.assign.pico.status_led.pin == 25 && p.assign.pico.temp_in.pin == 26, 'pico pins lost');
+board('pico');
+toolkit generate
+device(root, 'ARM Compatible->ARM Cortex-M', 'FlushToZero');
+toolkit build NoFirmware true AllowUnwired true
+msg = reject('toolkit:missingTool', 'build');
+assert(contains(msg, 'no_rp2040_tools'), 'build without tools: %s', msg);
+
+% a new project for the board (closes this one): the toolkit submodule is the source (v0.0.0)
+dst = [tempname '_esp'];
+cleanup = onCleanup(@() rmdir(dst, 's'));
+args = {'new', fullfile(dst, 'pump'), 'Board', 'esp8266', 'Source', fullfile(root, 'toolkit')};
+msg = reject('toolkit:projectOpen', args{:});
+assert(contains(msg, 'close(currentProject)') && ~isfolder(dst), 'new in a project: %s', msg);
+close(currentProject);
+addpath(fullfile(root, 'toolkit', 'manager'));
+toolkit(args{:});
+q = tk.json_read(fullfile(dst, 'pump', 'project.json'));
+assert(strcmp(q.board, 'esp8266'), 'new: board %s', q.board);
+assert(isfile(fullfile(dst, 'pump', 'target', 'esp8266', 'README.md')), 'new: no target/esp8266');
+end
+
+function board(b)
+p = tk.json_read('project.json');
+p.board = b;
+tk.json_write('project.json', p);
+end
+
+function device(root, dev, den)
+p = tk.json_read(fullfile(root, 'project.json'));
+dd = Simulink.data.dictionary.open(fullfile(root, 'sldd', [p.name '_gen.sldd']));
+cs = getValue(getEntry(getSection(dd, 'Configurations'), 'ProjectERT'));
+close(dd);
+got = {get_param(cs, 'ProdHWDeviceType'), get_param(cs, 'DenormalBehavior'), get_param(cs, 'ProdEndianess')};
+assert(isequal(got, {dev, den, 'LittleEndian'}), 'ProjectERT: %s', strjoin(got, ', '));
 end
 
 function markers(root, want, gone)

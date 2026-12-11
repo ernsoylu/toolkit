@@ -621,6 +621,11 @@ function testPhase4Scenario(tc)
 manager_fixture('scenario', tc, 'phase4');
 end
 
+function testPhase7Scenario(tc)
+% ESP8266 placeholder: board switch, notImplemented, toolkit new Board esp8266 (no RP2040 tools)
+manager_fixture('scenario', tc, 'phase7');
+end
+
 function testPhase6Scenario(tc)
 % toolkit update: refusals, A -> B, a broken revision rolled back (build NoFirmware)
 manager_fixture('scenario', tc, 'phase6');

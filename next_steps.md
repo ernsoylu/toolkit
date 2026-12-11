@@ -780,6 +780,20 @@ Check: `toolkit new ... Board esp8266` + `module add` + `io add` + `generate` su
 RP2040 tool installed; `io assign` and `toolkit build` raise `toolkit:notImplemented`; a project
 with assignments for `pico` and interfaces only for `esp8266` switches boards by editing `board`.
 
+Done 2026-12-11.
+
+Built: `ProjectERT` for target esp8266 gets `Generic->32-bit Embedded Processor`,
+`GradualUnderflow`, little endian, division toward zero (the `pil_target('check')` values, no
+PIL toolchain); `io assign` refuses the board up front (toolkit:notImplemented, before parsing a
+`GP` pin). The board check, `build` / `flash` refusals and `target/esp8266/README.md` existed
+already. Test: `testPhase7Scenario` (RP2040 tool paths pointed at a missing folder).
+
+Findings:
+- `toolkit new` with a project open could never work: `createProject` closes the open project and
+  with it the toolkit's path, so `new` died after creating the folder (`tk.run` unknown). It now
+  refuses before writing anything (toolkit:projectOpen) and prints the `close` / `addpath` line.
+  README walkthrough corrected (it said "or the toolkit project open").
+
 ### Phase 8 - docs, release (end of M1, again at M2)
 
 M1 docs done 2026-12-11: README "Starting a project" (capability levels, prerequisites, the

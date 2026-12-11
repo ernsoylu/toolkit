@@ -36,6 +36,12 @@ if s
     error('toolkit:unreachable', 'Cannot reach the toolkit source %s:\n%s', src, strtrim(out));
 end
 p.toolkit.ref = tk.resolve_ref(o.Ref, out, src);
+cur = matlab.project.rootProject;
+if ~isempty(cur)                                    % createProject would close it, toolkit path and all
+    error('toolkit:projectOpen', ['Project %s is open: toolkit new creates a project of its own, ' ...
+        'which closes it and with it this toolkit. Run instead:\n  close(currentProject); ' ...
+        'addpath(''%s''); toolkit new ...'], cur.Name, fileparts(fileparts(mfilename('fullpath'))));
+end
 
 % ---- create
 if ~existed, mkdir(root); end
