@@ -39,18 +39,11 @@ codegen/
 *.sbproj.backup
 *.sbproj.bak
 
-# Project work folders (proj.SimulinkCacheFolder / proj.SimulinkCodeGenFolder)
-work/cache/
-work/codegen/
+# Project work folder: caches, code generation, PIL / firmware builds, test results (all derived)
+work/
 
 # Code generation build folders created outside work/ (e.g. <model>_ert_rtw, <model>_grt_rtw)
 *_rtw/
-work/pil_rp2040/
-work/codegen_pil_*/
-work/cache_pil_*/
-work/pil_esp8266/
-work/esp8266_py/
 
-# buildtool results (JUnit) and Simulink Coverage data (toolkit_checks_test)
-work/results/
+# Simulink Coverage data (toolkit_checks_test)
 slcov_output/

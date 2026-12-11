@@ -950,7 +950,7 @@ launcher passes the port it comes back on to the host connection. `RP2040_PIL_PO
 
 ### PIL on an ESP8266
 
-The same five PIL cases run on an ESP8266 (Xtensa lx106 at 160 MHz, no FPU, no hardware divide;
+The same six PIL cases run on an ESP8266 (Xtensa lx106 at 160 MHz, no FPU, no hardware divide;
 NodeMCU / ESP-12 board with a CH340, CP210x or FTDI USB-serial bridge), with ESP8266_RTOS_SDK
 v3.4 (the ESP-IDF style SDK of the ESP8266). `pil/esp8266` is the custom PIL target.
 

@@ -59,7 +59,9 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   `build_timers_test.m` + `timer_oracle.m`) with an independent MATLAB oracle, rerun it.
 - Sum blocks (addition and subtraction) always `IconShape = 'rectangular'` (square), never round.
 - Logical Operator: `AllPortsSameDT = 'on'`; Relational Operator: `InputSameDT = 'on'` (inputs of the
-  same type; `script/mab_attributes.m` sets both in the lib_logic / lib_signal builders).
+  same type; `script/mab_attributes.m` sets both in the lib_logic / lib_signal builders; other
+  builders set them per block). `testLibraryAttributes` (toolkit_checks_test) checks these rules,
+  square Sum, Switch criteria and, in lib_logic / lib_signal, saturation and `Simplest`.
 - Data Type Conversion and every block with a type conversion (Sum, Product, MinMax, Abs, Switch ...):
   `SaturateOnIntegerOverflow = 'on'` (lib_logic / lib_signal, via `mab_attributes`). Not in lib_math /
   lib_bits / lib_can, which rely on wrap-around (phase, CRC, bit packing); MATLAB Function blocks stay

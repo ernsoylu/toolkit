@@ -762,8 +762,8 @@ put(b, 'simulink/Signal Attributes/Data Type Conversion', 'hi_u', X+400, 160, 'O
 put(b, 'simulink/Math Operations/MinMax', 'lo_min', X+160, 240, 'Function', 'min', mm{:});
 put(b, 'simulink/Math Operations/Sum', 'lo_d', X+240, 240, 'Inputs', '+-', 'IconShape', 'rectangular', u32{:});
 bo('lo_nz', X+320, 240); bo('y0_nz', X+320, 320);
-add_block('simulink/Logic and Bit Operations/Logical Operator', [b '/not_lo'], 'Operator', 'NOT', 'Position', [X+400 225 X+430 255]);
-add_block('simulink/Logic and Bit Operations/Logical Operator', [b '/lo_b'], 'Operator', 'AND', 'Position', [X+480 240 X+510 300]);
+add_block('simulink/Logic and Bit Operations/Logical Operator', [b '/not_lo'], 'Operator', 'NOT', 'AllPortsSameDT', 'on', 'Position', [X+400 225 X+430 255]);
+add_block('simulink/Logic and Bit Operations/Logical Operator', [b '/lo_b'], 'Operator', 'AND', 'AllPortsSameDT', 'on', 'Position', [X+480 240 X+510 300]);
 put(b, 'simulink/Signal Attributes/Data Type Conversion', 'lo_u', X+560, 260, 'OutDataTypeStr', 'IntScal_u32', 'AttributesFormatString', dtc_fmt());
 put(b, 'simulink/Math Operations/Sum', 'y_hi', X+480, 120, 'Inputs', '++', 'IconShape', 'rectangular', u32{:});
 put(b, 'simulink/Math Operations/Sum', 'y_fix', X+640, 160, 'Inputs', '+-', 'IconShape', 'rectangular', u32{:});

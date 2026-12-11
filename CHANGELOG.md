@@ -26,6 +26,10 @@ block behaviour visible to a consumer) are marked **interface**.
   MaxRate below one step per task step (test `testSignalTimeQuantisation`).
 - `buildtool regenerate` restores only the files its builders deleted; `tk.txn` keeps a snapshot
   left by a crash and refuses (`toolkit:txnPending`) instead of deleting it.
+- `lib_math/SqrtLut` Logical Operators and `lib_timers/Watchdog` Relational Operator now require
+  inputs of the same type (no code change: the inputs already were); the block rules are
+  checked by `testLibraryAttributes`.
+- `.gitignore` covers all of `work/` (derived); README: six PIL cases on the ESP8266.
 
 ## v0.2.0 (2026-12-11)
 
