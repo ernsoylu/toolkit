@@ -9,7 +9,7 @@ function changed = wrapper(root, p, ports, w)
 name = [p.name '_wrapper'];
 f = fullfile(root, 'wrapper', [name '.slx']);
 [blocks, lines] = plan(p, ports, w);
-hash = sha256([jsonencode(blocks) jsonencode(lines) tk.version()]);
+hash = tk.sha256([jsonencode(blocks) jsonencode(lines) tk.version()]);
 changed = ~(isfile(f) && contains(Simulink.MDLInfo(f).Description, ['plan ' hash]));
 if ~changed, return; end
 
@@ -225,9 +225,4 @@ end
 function n = port_name(ep)
 [~, n] = strtok(ep, '.');
 n = n(2:end);
-end
-
-function h = sha256(txt)
-md = java.security.MessageDigest.getInstance('SHA-256');
-h = lower(reshape(dec2hex(typecast(md.digest(unicode2native(txt, 'UTF-8')), 'uint8'))', 1, []));
 end

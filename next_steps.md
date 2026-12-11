@@ -12,7 +12,8 @@ for FreeRTOS scheduling and interfaces assigned to pins, and after a third revie
 (`critics_codex.md`: time base, I/O ownership, transactions, versions, build identity).
 Spikes S1-S5 done 2026-12-09 (S4 / S5 bench measurements open; results in section 4 and Phase 0).
 Phase 1 (`toolkit new`) done 2026-12-09, Phase 2 (dictionaries, modules, interfaces,
-connections) and Phase 3 (wrapper generation) done 2026-12-10.
+connections) and Phase 3 (wrapper generation) done 2026-12-10, Phase 4 (RP2040 target: pins, build,
+flash) done 2026-12-11 except the bench measurements listed there.
 
 Scope:
 - **v1, milestone M1:** one Pico project end to end: FreeRTOS SMP, periodic tasks, modules,
@@ -494,7 +495,7 @@ the shared base project). Findings:
 - Root-level Inports do not support propagated signal labels (the MAB line rule is for block
   contents); boilerplate outputs without a matching input get a Constant at the initial value.
 - `exist(name)` rejects names of MATLAB functions (`count`, ...) as new global names, as intended.
-- Not yet: `Discard true` (refusal only), free pins in `io list` (Phase 4 pin rules).
+- Not yet: `Discard true` (refusal only); free pins in `io list` came with Phase 4.
 
 
 1. `sldd/<name>_gen.sldd` written by `generate` (`ProjectERT`, `ProjectERT_SIL`, `Ts_<mod>`),
@@ -566,7 +567,46 @@ for one consumer, wrong direction, type mismatch, scalar vs vector, missing modu
 input interface consumed by two tasks (build level), a task without modules (build level), a cycle inside a task,
 PWMI `speed` next to an interface `speed_freq`, a PI left at `TaskRate = 0.01` in a 100 ms module.
 
-### Phase 4 - RP2040 target, M1 kinds (`io assign`, `toolkit build`, `toolkit flash`)
+### Phase 4 - RP2040 target, M1 kinds (`io assign`, `toolkit build`, `toolkit flash`): done 2026-12-11
+
+Built: board table with pins (`tk.boards`: usable / output-only / ADC / pad pins, WS2812 pin,
+`clk_sys_hz`, ADC reference), assignment settings per kind (`tk.kinds` `aset`, `pins`, `m`),
+`tk.assignments` (pin rules of section 6, completed assignments, PWM slice settings via `tk.pwm`;
+part of edit validation), `toolkit io assign` / `io unassign`, free pins in `io list`;
+`tk.target_rp2040` fills `manager/templates/rp2040/` (`main.c`, `io_map.c` / `.h`, `io_math.h`,
+`FreeRTOSConfig.h`, `CMakeLists.txt`, README with each output's init / safe state) on every
+`generate`; `tk.build` (Firmware preconditions `tk.fw_tools`, manifest deleted first, generate,
+build-level validation, target code, packNGo, CMake + make, manifest written last with
+`tk.input_hash`), `tk.flash` (manifest + input hash, one board or `Port`, build id read back with
+`v`); `rp2040pil.paths` gains `Sdk`, `FreeRTOS`, `PicotoolCache`; `flash_uf2.sh --find` lists every
+board, an explicit port wins, a failed copy is an error. Tests: `testPinRules`, `testIoMath` (the C
+conversions compiled and run on the host), `testInputHash`, `testPhase4Scenario` (Model level, in
+`buildtool check`); `tests/toolkit_firmware_test.m` (tag `Firmware`: `buildtool firmware`; tag
+`RP2040`: the board case). Findings:
+- Target code without touching a model: `build` puts `ProjectERT` into `<name>_gen.sldd` under the
+  name `ProjectERT_SIL` in memory (models closed first, `discardChanges` after), so the wrapper and
+  every referenced module resolve the same target configuration (replaces "switches the references").
+- packNGo pre-parses ERT's `rt_main.c` (`#error`: terminate function required) before copying it:
+  it is dropped from the buildInfo source list before packNGo instead of deleted afterwards.
+- The SDK 2.x uf2 step needs picotool: `PICOTOOL_FETCH_FROM_GIT_PATH` points at one copy per host
+  (`~/pico/picotool-cache`; filled once, offline from the PIL build's package). The WS2812 status
+  program is pre-assembled in `main.c`, so M1 needs no pioasm (section 8 item stays for M2's PIO
+  programs).
+- `io_map.c` refuses to compile when the SDK's `SYS_CLK_HZ` differs from the board table (on top
+  of the boot check); `io_math.h` keeps the integer conversions plain C so the host test runs them.
+- On the bench (RP2040-Zero running the `pico` build): flash, build id read back, `fault=none` after
+  23 s, fast / slow 2336 / 468 runs, exec <= 30 us, lateness 0.22..0.63 ms (SysTick phase and cold
+  boot, as in S5). First attempt froze the board: the `d` command copied the task table, which held
+  the 4 KB task stacks, onto the 8 KB diag stack; and a crash inside the 3 s boot grace never
+  reset (watchdog not armed yet). Fixed: stacks outside the statistics, and the HardFault handler
+  arms the watchdog itself.
+- The monitor repeats `io_safe()` every 1 ms while a fault is latched: a model task that passed its
+  `!fault` check just before the fault cannot leave an output at its model value.
+- Open (bench, as for S5): TON in a 100 ms task against the board clock, two AIN channels at known
+  voltages under preemption, fault tests on the real outputs with a logic analyser, a status-light
+  build on `rp2040_zero`; a static stack size of 1024 words per model task (not yet sized from the
+  generated code).
+
 
 1. Board table `tk.board_pico()` (section 6); `toolkit io assign <name> <pin> [Pull ..]
    [Invert ..] [Board ..]` / `io unassign` with the pin rules; `io list` shows the free pins

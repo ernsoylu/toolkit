@@ -1,7 +1,8 @@
-function generate()
+function [w, steps] = generate()
 %GENERATE toolkit generate: rewrite the generated files of the open project from project.json as
 %   one transaction (tk.write_generated), check every module's compiled rate and the wrapper's
-%   task -> step<i> mapping (tk.rates), then print the wiring table.
+%   task -> step<i> mapping (tk.rates), then print the wiring table. Returns the wiring
+%   (tk.wiring) and the step index of each task (NaN: no module).
 [proj, root, p] = tk.ctx();
 ports = tk.ports(root, p);
 tk.validate(p, {}, ports);

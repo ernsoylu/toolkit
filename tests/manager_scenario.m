@@ -12,11 +12,18 @@ function manager_scenario(phase)
 %   member) / vector inputs get their initial values, generate twice leaves every file unchanged,
 %   module models and the user dictionary are never written, Model Advisor layout checks pass;
 %   rejected: a renamed port, a module at a foreign rate, a missing model, C symbol clashes, dims.
+%   manager_scenario('phase4' | 'firmware' | 'board'): the section 1 example with pins
+%   (next_steps.md Phase 4 checks): build refuses unassigned interfaces, io list shows free pins,
+%   assigning a pin changes only project.json and target/, pin rule rejections, build NoFirmware
+%   (target code, no model or dictionary changed). 'firmware' (SDK, compiler, kernel): full build
+%   with manifest; flash refuses a changed project and a build that failed at link. 'board': flash,
+%   the board answers with the build id, no fault after 5 s.
 root = char(currentProject().RootFolder);
 cd(root);
 switch phase
     case 'phase2', phase2(root);
     case 'phase3', phase3(root);
+    otherwise,     phase4(root, phase);
 end
 fprintf('manager_scenario %s: OK\n', phase);
 end
@@ -187,6 +194,91 @@ movefile([f '.away'], f);
 toolkit io add speed PWMI MaxFreq 100 Timeout 1
 reject('toolkit:invalid', 'io', 'add', 'speed_freq', 'DI');              % C symbol of speed's port
 toolkit generate
+end
+
+function phase4(root, level)
+p = tk.json_read('project.json');                 % tasks fast 0.01, slow 0.05
+toolkit io add temp_in AIN
+toolkit io add heater_pwm PWMO Freq 1000
+toolkit io add start_btn DI
+toolkit io add status_led DO Init true
+toolkit module add temp_scale Task slow In 'temp_in:mUScal0p1_u16' Out 'temp:TempScal0p01_s16'
+toolkit module add heater_ctrl Task fast In 'temp:TempScal0p01_s16, start_btn:boolean' Out 'heater_pwm:PctScal0p01_u16, status_led:boolean'
+toolkit connect auto Yes true
+msg = reject('toolkit:build', 'build', 'NoFirmware', 'true');
+assert(contains(msg, 'temp_in has no pin') && contains(msg, 'status_led has no pin'), 'unassigned: %s', msg);
+t = evalc('toolkit io list');
+assert(contains(t, 'free: GP26..GP28') && contains(t, 'free: GP0..GP22, GP25..GP28'), 'io list: %s', t);
+
+% a pin changes only project.json and the target sources
+s0 = state();
+toolkit io assign temp_in GP26
+d = diff_state(s0, state());
+tgt = fullfile(root, 'target', 'rp2040');
+assert(all(startsWith(d, tgt) | strcmp(d, fullfile(root, 'project.json'))) && any(startsWith(d, tgt)), ...
+    'io assign changed %s', strjoin(d, ', '));
+reject('toolkit:invalid', 'io', 'assign', 'heater_pwm', 'GP26');         % used by temp_in
+reject('toolkit:invalid', 'io', 'assign', 'start_btn', 'GP25');          % LED pin: outputs only
+reject('toolkit:invalid', 'io', 'assign', 'start_btn', 'GP2', 'Vref', '3000');   % not a DI setting
+toolkit io add flow_pulses CNT MaxFreq 1000
+reject('toolkit:notImplemented', 'io', 'assign', 'flow_pulses', 'GP3');  % M2
+toolkit io remove flow_pulses
+toolkit io assign heater_pwm GP15
+toolkit io assign start_btn GP2 Pull up Invert true
+toolkit io assign status_led GP14
+c = fileread(fullfile(tgt, 'io_map.c'));
+assert(contains(c, 'start_btn = !gpio_get(2);') && contains(c, 'io_pwm_level(heater_pwm, 64516u)') && ...
+    contains(c, 'gpio_put(14, status_led != 0);'), 'io_map.c:\n%s', c);
+
+% target code: nothing in the project changes, the SIL config stays in the dictionary
+s0 = state();
+toolkit build NoFirmware true
+d = diff_state(s0, state());
+assert(isempty(d), 'build NoFirmware changed %s', strjoin(d, ', '));
+src = dir(fullfile(root, 'work', 'codegen_src', '*.c'));
+src = {src.name};
+assert(all(ismember({'heater_wrapper.c', 'temp_scale.c', 'heater_ctrl.c'}, src)) && ~any(strcmp(src, 'rt_main.c')), ...
+    'codegen_src: %s', strjoin(src, ' '));
+h = fileread(fullfile(root, 'work', 'codegen_src', 'heater_wrapper.h'));
+assert(contains(h, 'heater_wrapper_step0') && contains(h, 'heater_wrapper_step1'), 'step functions');
+dd = Simulink.data.dictionary.open(fullfile(root, 'sldd', [p.name '_gen.sldd']));
+assert(strcmp(get_param(getValue(getEntry(getSection(dd, 'Configurations'), 'ProjectERT_SIL')), 'PortableWordSizes'), 'on'), ...
+    'ProjectERT_SIL restored');
+if strcmp(level, 'phase4'), return; end
+
+% firmware: link, manifest; flash refuses a changed project and a failed build
+man = fullfile(root, 'work', 'fw', [p.name '.manifest.json']);
+toolkit build
+m = jsondecode(fileread(man));
+assert(~isempty(regexp(m.build_id, '^[0-9a-f]{12}(-dirty)?$', 'once')) && isfile(fullfile(root, m.uf2)), 'manifest');
+if strcmp(level, 'board')
+    toolkit flash
+    pause(5);
+    l = board_lines('d', 3);
+    assert(startsWith(l{1}, 'fault=none'), 'board after 5 s: %s', strjoin(l, ' | '));
+    return
+end
+usr = Simulink.data.dictionary.open(fullfile(root, 'sldd', [p.name '.sldd']));
+v = Simulink.Parameter(1);
+addEntry(getSection(usr, 'Design Data'), 'k_unused', v);
+saveChanges(usr);
+reject('toolkit:stale', 'flash');
+setenv('TOOLKIT_FAIL_AT', 'link');
+reject('toolkit:injected', 'build');
+setenv('TOOLKIT_FAIL_AT', '');
+assert(~isfile(man), 'a failed build leaves no manifest');
+reject('toolkit:noBuild', 'flash');
+end
+
+function l = board_lines(cmd, n)
+% send CMD to the board's diagnostics, read N lines
+port = strtok(strtrim(tk.run({rp2040pil.paths().Flash, '--find'})));
+s = serialport(port, 115200, 'Timeout', 2);
+flush(s);
+write(s, cmd, 'char');
+l = cell(1, n);
+for k = 1:n, l{k} = strtrim(char(readline(s))); end
+clear s
 end
 
 function counter(m)

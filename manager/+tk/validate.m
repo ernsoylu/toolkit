@@ -93,7 +93,7 @@ for k = 1:numel(p.interfaces)
 end
 ifaces = cellfun(@(i) i.name, p.interfaces, 'UniformOutput', false);
 
-% assignments: keyed by board, then interface (pin rules: Phase 4)
+% assignments: keyed by board, then interface; each board's set against its pin rules
 if ~isstruct(p.assign) || ~isscalar(p.assign), bad('assign: must be an object'); end
 for b = fieldnames(p.assign)'
     if isempty(tk.boards(b{1})), bad('assign.%s: unknown board', b{1}); end
@@ -102,6 +102,7 @@ for b = fieldnames(p.assign)'
     for n = fieldnames(a)'
         if ~any(strcmp(n{1}, ifaces)), bad('assign.%s.%s: no interface "%s"', b{1}, n{1}, n{1}); end
     end
+    tk.assignments(p, b{1});
 end
 
 % connections: endpoints exist and point the right way, no io -> io, no duplicate pair, at most

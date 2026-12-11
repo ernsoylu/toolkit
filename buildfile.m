@@ -2,6 +2,7 @@ function plan = buildfile
 %BUILDFILE Build tasks of the toolkit project (run with buildtool from the project root).
 %   buildtool              % = buildtool check: host suite (MIL/SIL) + toolkit_checks, no board
 %   buildtool pil          % the 5 PIL cases on the board selected by TOOLKIT_PIL_TARGET
+%   buildtool firmware     % project manager firmware build (Pico SDK + FreeRTOS, no board)
 %   buildtool regenerate   % rebuild every library and test model (builder order matters)
 % Results (JUnit XML) go to work/results. A failed or incomplete test fails the task.
 plan = buildplan(localfunctions);
@@ -24,6 +25,13 @@ open_project(tgt);
 s = testsuite('tests/toolkit_test.mldatx'); s = s(contains({s.Name}, 'PIL'));
 [~, sha] = system('git rev-parse --short HEAD');
 run_suite(s, "pil_" + lower(tgt) + "_" + strtrim(string(sha)));
+end
+
+function firmwareTask(~)
+% Project manager firmware scenario (tag Firmware, without the board case RP2040)
+open_project("None");
+s = testsuite('tests/toolkit_firmware_test.m');
+run_suite(s(~cellfun(@(t) any(strcmp(t, 'RP2040')), {s.Tags})), "firmware");
 end
 
 function regenerateTask(~)

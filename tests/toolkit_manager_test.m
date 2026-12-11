@@ -9,7 +9,7 @@ tests = functiontests(localfunctions);
 end
 
 function teardownOnce(~)
-base_project('clear');
+manager_fixture('clear');
 end
 
 % ------------------------------------------------------------------ JSON
@@ -203,6 +203,114 @@ function p = conn(p, a, b)
 p.connections{end+1} = struct('producer', a, 'consumer', b);
 end
 
+% ------------------------------------------------------------------ pins, PWM, conversions, manifest
+function testPinRules(tc)
+[p, ports] = heater_project();
+p.assign.pico = struct('temp_in', struct('pin', 26, 'vref_mv', 3000), 'heater_pwm', struct('pin', 15, 'invert', true), ...
+    'start_btn', struct('pin', 2, 'pull', 'up', 'invert', true), 'status_led', struct('pin', 25));
+tk.validate(p, {}, ports);
+[a, fit] = tk.assignments(p, 'pico');
+tc.verifyEqual({a.name}, {'temp_in', 'heater_pwm', 'start_btn', 'status_led'});
+tc.verifyEqual([a(1).adc a(1).vref_mv], [0 3000]);
+tc.verifyEqual([a(2).pwm.slice a(2).pwm.chan a(2).pwm.div16 a(2).pwm.top], [7 1 31 64516]);
+tc.verifyEqual(a(3).pull, 'up');
+tc.verifyEqual(tk.pin_ranges(fit('AIN')), 'GP26..GP28');
+tc.verifyEqual(tk.pin_ranges(fit('DI')), 'GP0..GP22, GP26..GP28', 'GP25 is the LED: outputs only');
+tc.verifyEqual(tk.pin_ranges(fit('DO')), 'GP0..GP22, GP25..GP28');
+tc.verifyEqual(tk.pin_ranges(fit('ENC')), 'GP0..GP21, GP26..GP27', 'B = A + 1');
+[~, z] = tk.assignments(setfield(p, 'assign', struct()), 'rp2040_zero'); %#ok<SFLD>
+tc.verifyEqual(tk.pin_ranges(z('DO')), 'GP0..GP15, GP17..GP29', 'GP16 drives the status LED');
+tc.verifyEqual(tk.pin_ranges(z('AIN')), 'GP26..GP29');
+p.interfaces{end+1} = struct('name', 'fan_pwm', 'kind', 'PWMO', 'freq', 25000, 'safe', 0);
+p.interfaces{end+1} = struct('name', 'flow', 'kind', 'CNT', 'edge', 'rising', 'max_freq', 100);
+p.interfaces{end+1} = struct('name', 'dac', 'kind', 'AOUT', 'init', 0, 'safe', 0);
+set = @(p, n, s) setfield(p, 'assign', setfield(p.assign, 'pico', setfield(p.assign.pico, n, s))); %#ok<SFLD>
+cases = {
+    'AIN pin',     set(p, 'temp_in', struct('pin', 2)),                     'does not fit kind AIN'
+    'pin twice',   set(p, 'fan_pwm', struct('pin', 2)),                     'already used by'
+    'not a pin',   set(p, 'fan_pwm', struct('pin', 23)),                    'does not fit kind PWMO'
+    'GPn+16',      set(set(p, 'heater_pwm', struct('pin', 0)), 'fan_pwm', struct('pin', 16)), 'same PWM channel'
+    'slice freq',  set(p, 'fan_pwm', struct('pin', 14)),                    'another frequency'
+    'DI setting',  set(p, 'start_btn', struct('pin', 2, 'vref_mv', 3000)),  'unknown field'
+    'pull',        set(p, 'start_btn', struct('pin', 2, 'pull', 'high')),   'up / down / none'
+    'vref',        set(p, 'temp_in', struct('pin', 26, 'vref_mv', 7000)),   'vref_mv'
+    'AOUT',        set(p, 'dac', struct('pin', 3)),                         'no DAC'
+    'no pin',      set(p, 'temp_in', struct('vref_mv', 3000)),              'pin: missing'
+    };
+for k = 1:size(cases, 1)
+    try
+        tk.validate(cases{k, 2}, {}, ports);
+        tc.verifyFail([cases{k, 1} ': accepted']);
+    catch me
+        tc.verifyEqual(me.identifier, 'toolkit:invalid', cases{k, 1});
+        tc.verifySubstring(me.message, cases{k, 3}, cases{k, 1});
+    end
+end
+tc.verifyError(@() tk.validate(set(p, 'flow', struct('pin', 3)), {}, ports), 'toolkit:notImplemented', 'CNT: M2');
+% PWM: lowest frequency, resolution, accuracy
+c = tk.pwm(1000, 125e6);
+tc.verifyLessThan(abs(c.achieved - 1000), 0.01);
+c = tk.pwm(8, 125e6);
+tc.verifyLessThanOrEqual(c.div16, 4095);
+tc.verifyError(@() tk.pwm(7, 125e6), 'toolkit:invalid');
+tc.verifyEqual(tk.pwm(1.25e6, 125e6).top, 100);
+tc.verifyError(@() tk.pwm(1.3e6, 125e6), 'toolkit:invalid');
+end
+
+function testIoMath(tc)
+% the C conversions of io_map.c (io_math.h), compiled and run on the host
+d = tempname;
+mkdir(d);
+cleanup = onCleanup(@() rmdir(d, 's'));
+tk.template('rp2040/io_math.h', fullfile(d, 'io_math.h'), struct('header', 'test'));
+tk.write_text(fullfile(d, 't.c'), sprintf([ ...
+    '#include <stdio.h>\n#include "io_math.h"\nint main(void) {\n' ...
+    '  unsigned d[] = {0, 5000, 10000, 12000, 65535}; unsigned top[] = {64516, 65535, 100};\n' ...
+    '  for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) printf("%%u ", io_pwm_level(d[i], top[j]));\n' ...
+    '  unsigned c[] = {0, 2048, 4095}; unsigned v[] = {3300, 3000, 6553};\n' ...
+    '  for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) printf("%%u ", io_ain_mv10(c[i], v[j], 4095));\n' ...
+    '  return 0;\n}\n']));
+tk.run({'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-o', fullfile(d, 't'), fullfile(d, 't.c')});
+got = str2num(tk.run({fullfile(d, 't')})); %#ok<ST2NM>
+top = [64516 65535 100];
+lvl = floor(min([0 5000 10000 12000 65535], 10000)' * top / 10000);    % 120 % and above clamp
+cnt = [0 2048 4095];
+mv = floor((cnt' * [3300 3000 6553] * 10 + 2047) / 4095);
+tc.verifyEqual(got, [lvl(:)' mv(:)']);
+tc.verifyEqual(got([3 8 13]), top, '100 % = top: always high');
+tc.verifyEqual(got(18), 33000, '4095 counts = vref');
+end
+
+function testInputHash(tc)
+r = tempname;
+cleanup = onCleanup(@() rmdir(r, 's'));
+p = good_project();
+p.modules = {struct('name', 'm1', 'task', 'fast')};
+for f = {'project.json', 'sldd/heater.sldd', 'sldd/heater_gen.sldd', 'modules/m1/m1.slx', 'modules/m1/lut.m', ...
+         'wrapper/heater_wrapper.slx', 'target/rp2040/main.c', 'README.md', 'tests/t.m'}
+    d = fileparts(fullfile(r, f{1}));
+    if ~isfolder(d), mkdir(d); end
+    tk.write_text(fullfile(r, f{1}), f{1});
+end
+tools = struct('toolkit', 'abc', 'sdk', 'def', 'freertos', 'ghi', 'gcc', 'gcc 12.3', 'matlab', '25.2');
+[h0, lst] = tk.input_hash(r, p, tools);
+tc.verifyEqual(numel(lst), 7 + 5, '7 files + 5 tools');
+changed = @(f) changes(tc, r, p, tools, h0, f);
+tc.verifyTrue(changed('sldd/heater.sldd'), 'dictionary-only change');
+tc.verifyTrue(changed('modules/m1/lut.m'), 'uncommitted module change');
+tc.verifyTrue(changed('target/rp2040/main.c'));
+tc.verifyFalse(changed('README.md'), 'unrelated file');
+tc.verifyFalse(changed('tests/t.m'), 'unrelated file');
+tc.verifyNotEqual(tk.input_hash(r, p, setfield(tools, 'sdk', 'xyz')), h0, 'SDK commit'); %#ok<SFLD>
+end
+
+function c = changes(~, r, p, tools, h0, f)
+x = fileread(fullfile(r, f));
+tk.write_text(fullfile(r, f), [x 'x']);
+c = ~strcmp(tk.input_hash(r, p, tools), h0);
+tk.write_text(fullfile(r, f), x);
+end
+
 % ------------------------------------------------------------------ arguments, shell quoting
 function testArgs(tc)
 d = struct('Freq', [], 'Yes', false, 'Path', '', 'Name', 'x');
@@ -289,7 +397,7 @@ end
 
 % ------------------------------------------------------------------ toolkit new: scenario
 function testNewScenario(tc)
-[dst, sha, r] = base_project();
+[dst, sha, r] = manager_fixture('base');
 mb = fullfile(matlabroot, 'bin', 'matlab');
 
 p = tk.json_read(fullfile(dst, 'project.json'));
@@ -331,70 +439,17 @@ end
 
 function testPhase2Scenario(tc)
 % io / module / connect commands with failure injection, in a copy of the base project
-scenario(tc, 'phase2');
+manager_fixture('scenario', tc, 'phase2');
 end
 
 function testPhase3Scenario(tc)
 % wrapper generation: S1 transfer sequences, initial values, idempotence, Model Advisor, rejections
-scenario(tc, 'phase3');
+manager_fixture('scenario', tc, 'phase3');
 end
 
-function scenario(tc, phase)
-% manager_scenario(phase) in a separate MATLAB, on a copy of the base project
-[dst, ~, r] = base_project();
-work = fullfile(r, [phase ' copy'], 'heater');
-mkdir(fileparts(work));
-tk.run({'cp', '-a', dst, work});
-cleanup = onCleanup(@() rmdir(fileparts(work), 's'));
-m = ['openProject(' q(work) '); manager_scenario(''' phase ''')'];
-[s, out] = tk.run({fullfile(matlabroot, 'bin', 'matlab'), '-batch', m});
-tc.verifyEqual(s, 0, out);
-tc.verifySubstring(out, ['manager_scenario ' phase ': OK']);
-end
-
-function [dst, sha, r] = base_project(cmd)
-% one `toolkit new` (fixture repo, default Ref, a space in the path) shared by the scenarios;
-% base_project('clear') deletes it
-persistent b
-if nargin && strcmp(cmd, 'clear')
-    if ~isempty(b) && isfolder(b.r), rmdir(b.r, 's'); end
-    b = [];
-    return
-end
-if isempty(b)
-    r = tempname;
-    mkdir(r);
-    fx = fullfile(r, 'fixture');
-    sha = make_fixture(fx);
-    dst = fullfile(r, 'my projects', 'heater');
-    mkdir(fileparts(dst));
-    m = ['addpath(' q(fullfile(fx, 'manager')) '); toolkit new ' q(dst) ...
-         ' Tasks ''fast:0.01, slow:0.05'' Source ' q(fx)];
-    [s, out] = tk.run({fullfile(matlabroot, 'bin', 'matlab'), '-batch', m});
-    assert(s == 0, 'toolkit new failed:\n%s', out);
-    b = struct('dst', dst, 'sha', sha, 'r', r);
-end
-dst = b.dst; sha = b.sha; r = b.r;
-end
-
-function sha = make_fixture(fx)
-% the working tree (tracked + untracked, not ignored, no work/) as a new repo tagged v0.0.0
-root = fileparts(fileparts(mfilename('fullpath')));
-f = splitlines(tk.run({'git', '-C', root, '-c', 'core.quotepath=off', 'ls-files', '-co', '--exclude-standard'}))';
-f = f(~cellfun(@isempty, f) & ~startsWith(f, 'work/'));
-for k = 1:numel(f)
-    s = fullfile(root, f{k});
-    if ~isfile(s), continue; end                                 % deleted, not yet committed
-    d = fileparts(fullfile(fx, f{k}));
-    if ~isfolder(d), mkdir(d); end
-    copyfile(s, fullfile(fx, f{k}));
-end
-id = {'-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid'};
-tk.run({'git', 'init', '-q', fx});
-tk.run({'git', '-C', fx, 'add', '-A'});
-tk.run([{'git', '-C', fx}, id, {'commit', '-q', '-m', 'fixture'}]);
-tk.run({'git', '-C', fx, 'tag', 'v0.0.0'});
-sha = strtrim(tk.run({'git', '-C', fx, 'rev-parse', 'HEAD'}));
+function testPhase4Scenario(tc)
+% pins and target code at the Model level (no SDK): io assign / list, build NoFirmware
+manager_fixture('scenario', tc, 'phase4');
 end
 
 function s = q(p)

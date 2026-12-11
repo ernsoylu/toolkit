@@ -1,7 +1,7 @@
 function w = write_generated(root, p)
 %WRITE_GENERATED Rewrite the generated files from project.json (called inside a transaction):
 %   sldd/<name>_gen.sldd (Ts_<mod>, ProjectERT_SIL, ProjectERT), wrapper/<name>_wrapper.slx
-%   and target/<t>/README.md. Returns the wiring (tk.wiring). Registration in the project:
+%   and target/<t>/ (tk.target_rp2040). Returns the wiring (tk.wiring). Registration in the project:
 %   tk.register_generated, after the transaction (the project definition is not snapshotted).
 %   The dictionary is owned entirely by generate: stale entries are deleted, changed ones
 %   replaced, unchanged ones left alone (no binary churn in git when nothing changed).
@@ -50,10 +50,14 @@ w = tk.wiring(p, ports);
 tk.wrapper(root, p, ports, w);
 tk.fail_point('wrapper');
 
-% ---- target README
-f = fullfile(root, 'target', t, 'README.md');
-if ~isfolder(fileparts(f)), mkdir(fileparts(f)); end
-tk.template(fullfile(t, 'README.md'), f, struct('header', hdr, 'board', p.board, 'name', p.name));
+% ---- target sources (pins: only here, so assigning one changes nothing above)
+if strcmp(t, 'rp2040')
+    tk.target_rp2040(root, p, w, hdr);
+else
+    f = fullfile(root, 'target', t, 'README.md');
+    if ~isfolder(fileparts(f)), mkdir(fileparts(f)); end
+    tk.template(fullfile(t, 'README.md'), f, struct('header', hdr, 'board', p.board, 'name', p.name));
+end
 tk.fail_point('target');
 end
 

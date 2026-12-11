@@ -8,6 +8,7 @@ function w = wiring(p, ports)
 %   w.open_in / w.unused_out / w.undriven / w.unowned: endpoint structs (tk.endpoints)
 %   w.depth:    struct: module -> dataflow depth inside its task (0 = fed by no module of it)
 %   w.warnings: cellstr (build level, next_steps.md section 3)
+%   w.unwired:  logical per warning: an open end (toolkit build AllowUnwired true accepts it)
 tasks = cellfun(@(t) t.name, p.tasks, 'UniformOutput', false);
 e = tk.endpoints(p, ports);
 ti = @(x) find(strcmp(tasks, x.task));
@@ -16,7 +17,7 @@ for k = 1:numel(p.modules), mtask.(p.modules{k}.name) = find(strcmp(tasks, p.mod
 ep = @(n) e(strcmp({e.name}, n));
 w = struct('edges', {struct('src', {}, 'dst', {}, 'type', {}, 'dims', {}, 'rt', {})}, ...
     'owner', struct(), 'open_in', {[]}, 'unused_out', {[]}, 'undriven', {[]}, 'unowned', {[]}, ...
-    'depth', struct(), 'warnings', {{}});
+    'depth', struct(), 'warnings', {{}}, 'unwired', false(1, 0));
 
 % input interfaces: owner = the tasks of their consumers (build level: exactly one)
 inIf = e(strcmp({e.role}, 'producer') & cellfun(@isempty, {e.owner}));
@@ -46,12 +47,15 @@ w.open_in = e(isMod & strcmp({e.role}, 'consumer') & ~ismember({e.name}, dst));
 w.unused_out = e(isMod & strcmp({e.role}, 'producer') & ~ismember({e.name}, src));
 w.undriven = e(~isMod & strcmp({e.role}, 'consumer') & ~ismember({e.name}, dst));
 w.unowned = e(~isMod & strcmp({e.role}, 'producer') & ~ismember({e.name}, src));
+w.unwired = false(size(w.warnings));
 for x = w.open_in, w.warnings{end+1} = sprintf('%s is not connected (initial value)', x.name); end
 for x = w.undriven, w.warnings{end+1} = sprintf('output interface %s has no producer (initial value)', x.name); end
 for x = w.unowned, w.warnings{end+1} = sprintf('input interface %s is not read by any module', x.name); end
+w.unwired(end+1:numel(w.warnings)) = true;
 for k = 1:numel(tasks)
     if ~any(cellfun(@(m) strcmp(m.task, tasks{k}), p.modules))
         w.warnings{end+1} = sprintf('task %s has no module (its step function would not exist)', tasks{k});
+        w.unwired(end+1) = false;
     end
 end
 

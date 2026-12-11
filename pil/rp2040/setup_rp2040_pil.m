@@ -10,7 +10,7 @@ function setup_rp2040_pil(varargin)
 % runs PIL on the board when it uses that toolchain (rtwTargetInfo.m in this folder).
 here = fileparts(mfilename('fullpath'));
 B = rp2040pil.paths();
-sdk = getenv('PICO_SDK_PATH'); if isempty(sdk), sdk = fullfile(getenv('HOME'), 'pico', 'pico-sdk'); end
+sdk = B.Sdk;
 gccBin = B.GccBin;
 assert(isfile(fullfile(sdk, 'pico_sdk_init.cmake')), 'Pico SDK not found at %s (set PICO_SDK_PATH)', sdk);
 assert(isfile(fullfile(gccBin, 'arm-none-eabi-gcc')), 'arm-none-eabi-gcc not found in %s', gccBin);

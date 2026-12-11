@@ -11,9 +11,15 @@ function toolkit(cmd, varargin)
 %   toolkit module remove <mod> [Cascade true]
 %   toolkit io add <name> <Kind> [Freq f] [Init v] [Safe v] [MaxFreq f] [Timeout s] [Edge e]
 %   toolkit io remove <name> [Cascade true]  |  toolkit io list
+%   toolkit io assign <name> GP<n> [Pull up|down|none] [Invert true] [Vref <mV>] [Board b]
+%   toolkit io unassign <name> [Board b]
 %   toolkit connect <producer> <consumer>  |  toolkit disconnect <producer> <consumer>
 %   toolkit connect auto [Yes true]
 %       Endpoints are io.<interface> or <module>.<port>.
+%   toolkit build [NoFirmware true] [AllowUnwired true]
+%       generate, target code, firmware (Pico SDK + FreeRTOS) and its manifest in work/fw.
+%   toolkit flash [Port /dev/ttyACM0] [Force true]
+%       Flash the last build if it still matches the project; check the board runs it.
 % Command and function syntax mean the same: toolkit new ~/work/heater Board pico
 % == toolkit("new", "~/work/heater", "Board", "pico").
 if nargin < 1, help toolkit; return; end
@@ -27,8 +33,10 @@ switch lower(char(cmd))
         if strcmpi(varargin{1}, 'auto'), tk.connect('auto', varargin{2:end});
         else, tk.connect('connect', varargin{:}); end
     case 'disconnect', tk.connect('disconnect', varargin{:});
+    case 'build',    tk.build(varargin{:});
+    case 'flash',    tk.flash(varargin{:});
     otherwise
-        error('toolkit:usage', 'Unknown command "%s" (known: new, generate, module, io, connect, disconnect).', char(cmd));
+        error('toolkit:usage', 'Unknown command "%s" (known: new, generate, module, io, connect, disconnect, build, flash).', char(cmd));
 end
 end
 

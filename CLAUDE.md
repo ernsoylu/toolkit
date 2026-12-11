@@ -167,6 +167,18 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   definition is not snapshotted (`tk.register_generated`).
 - MATLAB `regexp` drops a group nested in an optional non-capturing group (`(?:\[(\d+)\])?`):
   make the optional group itself capturing.
+- Pins live only in `target/<t>/` (`tk.assignments` = pin rules, `tk.target_rp2040` fills
+  `manager/templates/rp2040/` with `{{key}}`); wrapper port Descriptions carry no pin.
+- `toolkit build` puts `ProjectERT` into `<name>_gen.sldd` under the name `ProjectERT_SIL` in memory
+  (models closed first, `discardChanges` after): every model's ConfigSetRef resolves the target
+  config, no model is changed. Code in `work/codegen_fw` / `cache_fw`, packNGo -> `work/codegen_src`,
+  CMake out of source in `work/fw/build`; picotool from `PICOTOOL_FETCH_FROM_GIT_PATH` (default
+  `~/pico/picotool-cache`, one copy per host). The WS2812 status program is pre-assembled in
+  `main.c` (no pioasm).
+- Firmware scenarios: `tests/toolkit_firmware_test.m` (class-based for the `Firmware` / `RP2040`
+  tags; `buildtool firmware`), not in `buildtool check`. Shared base project: `manager_fixture`.
+- Helpers inside a MATLAB function: subfunctions, not nested functions (a nested helper's `c` / `k`
+  is the caller's variable).
 
 ## After changing types or constants
 
