@@ -160,6 +160,8 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   open: toolkit:projectOpen; scenarios close the project and `addpath` the submodule's `manager`).
 - Mutating commands go through `tk.save` (validate, refuse unsaved project dictionaries, one
   `tk.txn`, then project registration). Failure injection: `TOOLKIT_FAIL_AT=<step>` (`tk.fail_point`).
+  A `work/txn` left by a crash is the only copy of the old state: `tk.txn` refuses
+  (`toolkit:txnPending`) until it is restored or deleted by hand, never removes it itself.
 - Fast iteration on scenarios: keep one project made by `toolkit new`, `cp -a` it per run, rsync
   `manager/` and `tests/manager_scenario.m` into the copy's `toolkit/`, run
   `manager_scenario('phase2')` / `('phase3')` there in `matlab -batch` (the copy is self-contained:

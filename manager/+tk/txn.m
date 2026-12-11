@@ -4,7 +4,11 @@ function txn(root, paths, fn)
 %   loaded from them and the project's dictionaries without saving, delete the files fn created under them,
 %   restore the snapshot and rethrow the error.
 snap = fullfile(root, 'work', 'txn');
-if isfolder(snap), rmdir(snap, 's'); end
+if isfolder(snap)                                   % left by a change MATLAB did not finish (crash, kill)
+    error('toolkit:txnPending', ['work/txn holds the files from before an interrupted change. Compare ' ...
+        'with git status: to undo the change, copy its contents over the project; then delete work/txn ' ...
+        'and run the command again.']);
+end
 mkdir(snap);
 before = {};
 for k = 1:numel(paths)

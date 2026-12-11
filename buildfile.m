@@ -58,6 +58,7 @@ b = ["script/build_lib_logic.m" "script/build_lib_timers.m" "script/build_lib_bi
      "tests/build_types_test.m" "tests/build_lib_test.m" "tests/build_timers_test.m" ...
      "tests/build_bits_test.m" "tests/build_math_test.m" "tests/build_signal_test.m" ...
      "examples/build_temp_control.m"];
+before = deleted_files();                         % the user's own deletions: never restored
 for k = 1:numel(b)
     fprintf('** %s\n', b(k));
     try
@@ -65,10 +66,18 @@ for k = 1:numel(b)
         evalin('base', 'clear');                  % no enum values left in the workspace
     catch me
         % builders delete their model before saving the new one: git holds the last good copy
-        system('git ls-files --deleted -z | xargs -0 -r git checkout --');
+        lost = setdiff(deleted_files(), before);
+        for f = lost(:)', system(sprintf('git checkout -- "%s"', f)); end
         rethrow(me);
     end
 end
+end
+
+function f = deleted_files()
+% tracked files missing from the working tree (string column, empty when none)
+[~, o] = system('git ls-files --deleted');
+f = splitlines(strip(string(o)));
+f = f(f ~= "");
 end
 
 function open_project(tgt)

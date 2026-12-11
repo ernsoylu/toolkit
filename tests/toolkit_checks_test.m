@@ -34,6 +34,13 @@ expect_mask_error(tc, 'lib_signal/SignalQualifier', {'T','NumScal0p01_s16','Time
 expect_mask_error(tc, 'lib_signal/SignalQualifier', {'T','NumScal0p01_s16','Timeout','600','Hold','60'}, 'lib_signal:param', '65534');
 end
 
+function testSignalTimeQuantisation(tc)
+% PT1: Tau = 1.5 TaskRate rounds to 2 steps (33 % off); GradientCheck: 0.5 / s at 0.01 s is
+% 0.005 LSB per step, rounds to 0 (every change a fault). MaxRate = 0 stays allowed.
+expect_mask_error(tc, 'lib_signal/LowPassPT1', {'T','IntScal_u16','Tau','0.015'}, 'lib_signal:param', 'more than 5 %');
+expect_mask_error(tc, 'lib_signal/GradientCheck', {'T','IntScal_u16','MaxRate','0.5'}, 'lib_signal:param', 'below one step');
+end
+
 function testSignalGainUnrepresentable(tc)   % Ki*TaskRate = 3.3e-6: below 1/16384, no n/d within 1e-4
 expect_mask_error(tc, 'lib_signal/PI', {'T','NumScal0p01_s16','Ty','NumScal0p01_s16','Kp','0','Ki','3.3333e-4'}, ...
     'lib_signal:param', 'cannot be represented');

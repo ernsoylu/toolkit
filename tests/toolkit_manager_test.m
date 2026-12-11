@@ -558,6 +558,12 @@ tc.verifyFalse(isfolder(fullfile(r, 'wrapper')));
 tc.verifyFalse(isfolder(fullfile(r, 'work', 'txn')));
 tk.txn(r, {'project.json'}, @() tk.write_text(fullfile(r, 'project.json'), 'committed'));
 tc.verifyEqual(fileread(fullfile(r, 'project.json')), 'committed');
+% a snapshot left by a crash is the only copy of the old state: refused, kept, nothing run
+mkdir(fullfile(r, 'work', 'txn'));
+tk.write_text(fullfile(r, 'work', 'txn', 'project.json'), 'before crash');
+tc.verifyError(@() tk.txn(r, {'project.json'}, @() tk.write_text(fullfile(r, 'project.json'), 'x')), 'toolkit:txnPending');
+tc.verifyEqual(fileread(fullfile(r, 'work', 'txn', 'project.json')), 'before crash');
+tc.verifyEqual(fileread(fullfile(r, 'project.json')), 'committed');
 end
 
 % ------------------------------------------------------------------ toolkit new: rejections
