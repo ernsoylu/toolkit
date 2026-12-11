@@ -16,7 +16,8 @@ Board `{{board}}`, tasks: {{tasks}}.
 
 Work with the `toolkit` commands (`help toolkit`): `toolkit module add`, `toolkit io add`,
 `toolkit connect`, `toolkit generate` (simulate the wrapper before choosing pins), `toolkit io assign`,
-`toolkit build`, `toolkit flash`. In every module, set `TaskRate = Ts_<module>` on the toolkit's
+`toolkit build`, `toolkit flash`, `toolkit update` (moves the toolkit submodule to a new release and
+checks the project with it; commit first). In every module, set `TaskRate = Ts_<module>` on the toolkit's
 signal and timer blocks: `generate` rejects a module that runs at another rate than its task.
 
 Outputs: on a fault (missed deadline, stack, HardFault, clock) the firmware puts every output to its

@@ -802,6 +802,10 @@ tables, CHANGELOG, THIRD_PARTY_NOTICES (FreeRTOS kernel, picotool), generated pr
 (`TaskRate = Ts_<mod>`, output safe states and external pulls, licences), CLAUDE.md module
 convention. Tagged `v0.1.0` 2026-12-11 (open bench items listed in the CHANGELOG).
 
+M2 docs done 2026-12-11: CHANGELOG v0.2.0 (open: wired bench of PWMI / CNT / ENC, provisional
+limits, update with the firmware build), README test table, generated project README
+(`toolkit update`). Tagged `v0.2.0` 2026-12-11.
+
 1. README section "Starting a project" (capability levels, host prerequisites), CLAUDE.md
    conventions for `manager/` (incl. `TaskRate = Ts_<mod>` in modules), CHANGELOG entry;
    generated project README states the output safe states / external pulls and the licences

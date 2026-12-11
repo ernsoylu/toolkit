@@ -839,7 +839,7 @@ their model before saving the new one).
 | `testConsumerExample` | `examples/temp_control` (links only `toolkit.sldd`, strict `ToolkitERT` by reference) equals its saved expected outputs in MIL and SIL |
 | `testTimerCoverage` | decision / condition / MC/DC of the 38 timer charts on the test input stays at or above the floor in `docs/requirements.md` |
 | `testIntegerCode` | generated code of the library test models (and the shared utilities it includes) has no floating type, libm call, `math.h`, 64-bit type or `asr_` helper; comments and strings are stripped first |
-| `toolkit_manager_test` (in `buildtool check`) | project manager: JSON, validation, pin rules, wiring, the C conversions of `io_map.c` (compiled on the host), manifest hash; scenarios in separate MATLAB processes on a fixture repo: `toolkit new`, modules / interfaces / connections with injected failures, wrapper sequences and Model Advisor, pins and target code. `toolkit_firmware_test` (`buildtool firmware`): firmware link and manifest; tag `RP2040`: flash and build id on a board |
+| `toolkit_manager_test` (in `buildtool check`) | project manager: JSON, validation, pin rules, wiring, the C conversions of `io_map.c` (compiled on the host), manifest hash; scenarios in separate MATLAB processes on a fixture repo: `toolkit new`, modules / interfaces / connections with injected failures, wrapper sequences and Model Advisor, pins and target code, PIO programs and the CNT / ENC / PWMI logic (host-compiled), `toolkit update` (A -> B, a broken revision rolled back), the `esp8266` placeholder. `toolkit_firmware_test` (`buildtool firmware`): firmware link and manifest; tag `RP2040`: flash and build id on a board |
 
 | Suite | Test case | Checks |
 |-------|-----------|--------|

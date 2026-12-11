@@ -3,7 +3,14 @@
 Format: one section per release, newest first. Interface changes (types, constants, enums,
 block behaviour visible to a consumer) are marked **interface**.
 
-## Unreleased
+## v0.2.0 (2026-12-11)
+
+Milestone M2 of the project manager (`next_steps.md`): interface kinds PWMI / CNT / ENC,
+`toolkit update`, the ESP8266 placeholder board. Open in this release: the wired bench run of
+PWMI / CNT / ENC (`manager_scenario('bench')`; the board ran the image without fault, the inputs
+were not driven), the 1 MHz CNT / ENC limits and the PWMI budget of 40000 edges/s (provisional),
+an update with the full firmware build (tested with `NoFirmware true`). AOUT is rejected on every
+board (no DAC). The v0.1.0 bench items stay open.
 
 ### Added
 - Project manager: pins for `PWMI` (core1 edge interrupts, timeout, edge-rate guard with fault),
