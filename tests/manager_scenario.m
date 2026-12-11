@@ -18,11 +18,16 @@ function manager_scenario(phase)
 %   (target code, no model or dictionary changed). 'firmware' (SDK, compiler, kernel): full build
 %   with manifest; flash refuses a changed project and a build that failed at link. 'board': flash,
 %   the board answers with the build id, no fault after 5 s.
+%   manager_scenario('bench'): Phase 5 on a wired RP2040 (GP15 -> GP3, GP6, GP7; GP13 -> GP4;
+%   GP14 -> GP5): a 2 kHz 25 % PWMO into a CNT and a PWMI, a DO quadrature pattern (400 steps
+%   forward, 200 back) into an ENC, the same PWMO into a PWMI limited to 100 Hz (blocks, then
+%   faults once its timeout has passed); values read with the diagnostics command 'i'.
 root = char(currentProject().RootFolder);
 cd(root);
 switch phase
     case 'phase2', phase2(root);
     case 'phase3', phase3(root);
+    case 'bench',  bench(root);
     otherwise,     phase4(root, phase);
 end
 fprintf('manager_scenario %s: OK\n', phase);
@@ -220,15 +225,32 @@ assert(all(startsWith(d, tgt) | strcmp(d, fullfile(root, 'project.json'))) && an
 reject('toolkit:invalid', 'io', 'assign', 'heater_pwm', 'GP26');         % used by temp_in
 reject('toolkit:invalid', 'io', 'assign', 'start_btn', 'GP25');          % LED pin: outputs only
 reject('toolkit:invalid', 'io', 'assign', 'start_btn', 'GP2', 'Vref', '3000');   % not a DI setting
-toolkit io add flow_pulses CNT MaxFreq 1000
-reject('toolkit:notImplemented', 'io', 'assign', 'flow_pulses', 'GP3');  % M2
-toolkit io remove flow_pulses
 toolkit io assign heater_pwm GP15
 toolkit io assign start_btn GP2 Pull up Invert true
 toolkit io assign status_led GP14
+% M2 kinds, pulled down: the board test runs with nothing on these pins
+toolkit io add flow_pulses CNT MaxFreq 1000 Edge falling
+toolkit io add motor_enc ENC MaxFreq 4000
+toolkit io add speed PWMI MaxFreq 1000 Timeout 0.1
+toolkit module add probe Task slow In 'x:IntScal_u32'
+msg = reject('toolkit:invalid', 'generate');                            % ports only: nothing to compile
+assert(contains(msg, 'probe has no logic yet'), 'virtual module: %s', msg);
+toolkit module remove probe
+toolkit module add counts Task slow In 'flow_pulses:IntScal_u32, motor_enc:IntScal_s32, speed:PctScal0p01_u16, speed_freq:FreqScal0p1_u32, speed_ok:boolean' Out 'flow_total:IntScal_u32'
+toolkit connect auto Yes true
+reject('toolkit:invalid', 'io', 'assign', 'motor_enc', 'GP22');             % B would be GP23
+toolkit io assign flow_pulses GP3 Pull down
+toolkit io assign motor_enc GP4 Pull down Swap true
+toolkit io assign speed GP6 Pull down Invert true
 c = fileread(fullfile(tgt, 'io_map.c'));
-assert(contains(c, 'start_btn = !gpio_get(2);') && contains(c, 'io_pwm_level(heater_pwm, 64516u)') && ...
-    contains(c, 'gpio_put(14, status_led != 0);'), 'io_map.c:\n%s', c);
+need = {'start_btn = !gpio_get(2);', 'io_pwm_level(heater_pwm, 64516u)', 'gpio_put(14, status_led != 0);', ...
+    'flow_pulses = io_cnt_read(&io_ctr[0], 2u);', 'motor_enc = io_enc_read(&io_ctr[1], true);', ...
+    '{ pio1, 1, 3, false, 0 },', '{ pio1, 0, 4, true, 0 },', 'gpio_set_pulls(5, false, true);', ...
+    '{ uint off = pio_add_program(pio1, &io_enc_program); io_ctr_start(&io_ctr[1], off); }', ...
+    'speed_ok = io_pwmi_read(&io_pwmi[0], &d, &f); speed = d; speed_freq = f; }', ...
+    '{ "speed", 6, true, 0, 0, { .timeout_us = 100000u, .limit = 4u } },'};
+miss = need(~cellfun(@(n) contains(c, n), need));
+assert(isempty(miss), 'io_map.c lacks %s:\n%s', strjoin(miss, ' | '), c);
 
 % target code: nothing in the project changes, the SIL config stays in the dictionary
 s0 = state();
@@ -268,6 +290,100 @@ reject('toolkit:injected', 'build');
 setenv('TOOLKIT_FAIL_AT', '');
 assert(~isfile(man), 'a failed build leaves no manifest');
 reject('toolkit:noBuild', 'flash');
+end
+
+function bench(root)
+toolkit io add bench_pwm PWMO Freq 2000
+toolkit io add quad_a DO
+toolkit io add quad_b DO
+toolkit io add bench_cnt CNT MaxFreq 2000
+toolkit io add bench_enc ENC MaxFreq 1000
+toolkit io add bench_pwmi PWMI MaxFreq 2000 Timeout 0.1
+toolkit io add bench_noisy PWMI MaxFreq 100 Timeout 20
+toolkit module add bench_src Task fast Out 'bench_pwm:PctScal0p01_u16, quad_a:boolean, quad_b:boolean'
+toolkit module add bench_in Task slow In 'bench_cnt:IntScal_u32, bench_enc:IntScal_s32, bench_pwmi:PctScal0p01_u16, bench_pwmi_freq:FreqScal0p1_u32, bench_pwmi_ok:boolean, bench_noisy:PctScal0p01_u16, bench_noisy_freq:FreqScal0p1_u32, bench_noisy_ok:boolean' Out 'bench_total:IntScal_u32'
+quad_source(root, 'bench_src');
+toolkit connect auto Yes true
+toolkit io assign bench_pwm GP15
+toolkit io assign quad_a GP13
+toolkit io assign quad_b GP14
+toolkit io assign bench_cnt GP3 Pull down
+toolkit io assign bench_enc GP4 Pull down
+toolkit io assign bench_pwmi GP6 Pull down
+toolkit io assign bench_noisy GP7 Pull down
+toolkit build
+toolkit flash
+pause(8);                                          % quadrature pattern ends 6 s after t0
+li = board_lines('i', 1);
+v = io_values(li);
+d = board_lines('d', 3);
+fprintf('%s\n', li{1}, d{:});
+t = number(d{1}, 't_us') / 1e6;
+assert(startsWith(d{1}, 'fault=none') && t > 6.5 && t < 19, 'before the noisy fault: %s', d{1});
+n = v('bench_cnt.reads');
+assert(abs(v('bench_cnt') - 100) <= 1, 'CNT delta per 50 ms at 2 kHz: %d', v('bench_cnt'));
+assert(abs(v('bench_cnt.total') - 100 * (n - 1)) <= 2, 'CNT total %d after %d reads (first delta 0)', v('bench_cnt.total'), n);
+assert(v('bench_enc.total') == 200, 'ENC total %d (400 forward, 200 back)', v('bench_enc.total'));
+assert(v('bench_enc') == 0, 'ENC delta after the pattern: %d', v('bench_enc'));
+assert(v('bench_pwmi_ok') == 1 && abs(v('bench_pwmi') - 2500) <= 50 && abs(v('bench_pwmi_freq') - 20000) <= 40, ...
+    'PWMI 25 %% / 2 kHz: duty %d freq %d ok %d', v('bench_pwmi'), v('bench_pwmi_freq'), v('bench_pwmi_ok'));
+assert(v('bench_noisy_ok') == 0 && v('bench_noisy_freq') == 0, 'noisy PWMI blocked');
+pause(max(0, 23 - t));                             % fault once 20 s over the limit (next retry)
+d = board_lines('d', 3);
+fprintf('%s\n', d{:});
+at = number(d{1}, 'at_us') / 1e6;
+assert(startsWith(d{1}, 'fault=PWMI over limit task=bench_noisy') && at >= 20 && at < 20.5, 'noisy fault: %s', d{1});
+end
+
+function quad_source(root, m)
+% bench_src: PWMO at 25 %, quad_a / quad_b step a quadrature pattern every run (A leads B):
+% 400 steps forward, 200 back, then hold
+load_system(fullfile(root, 'modules', m, [m '.slx']));
+set_param([m '/bench_pwm_src'], 'Value', '25');
+for q = {'quad_a', 'quad_b'}
+    delete_line(m, [q{1} '_src/1'], [q{1} '/1']);
+    delete_block([m '/' q{1} '_src']);
+end
+add_block('simulink/Sources/Constant', [m '/one'], 'Value', '1', 'OutDataTypeStr', 'uint16', ...
+    'SampleTime', ['Ts_' m], 'Position', [100 300 130 320]);
+add_block('simulink/Math Operations/Sum', [m '/k_add'], 'Inputs', '++', 'IconShape', 'rectangular', ...
+    'OutDataTypeStr', 'uint16', 'Position', [180 290 210 340]);
+add_block('simulink/Discrete/Unit Delay', [m '/k'], 'InitialCondition', '0', 'SampleTime', ['Ts_' m], ...
+    'Position', [250 300 280 330]);
+add_block('simulink/User-Defined Functions/MATLAB Function', [m '/quad'], 'Position', [330 290 400 340]);
+ch = find(sfroot, '-isa', 'Stateflow.EMChart', 'Path', [m '/quad']);
+ch.Script = sprintf(['function [a, b] = quad(k)\n' ...
+    'if k < uint16(400)\n    p = bitand(k, uint16(3));\n' ...
+    'elseif k < uint16(600)\n    p = bitand(uint16(800) - k, uint16(3));\n' ...
+    'else\n    p = uint16(0);\nend\n' ...
+    'a = p == uint16(1) || p == uint16(2);\nb = p >= uint16(2);\n']);
+for o = {'a', 'b'}
+    dd = ch.find('-isa', 'Stateflow.Data', 'Name', o{1});
+    dd.DataType = 'boolean';
+end
+add_line(m, 'one/1', 'k_add/1');
+add_line(m, 'k/1', 'k_add/2');
+add_line(m, 'k_add/1', 'k/1');
+add_line(m, 'k/1', 'quad/1');
+add_line(m, 'quad/1', 'quad_a/1');
+add_line(m, 'quad/2', 'quad_b/1');
+save_system(m);
+close_system(m);
+end
+
+function x = number(l, key)
+% value of key=<digits> in a diagnostics line
+t = regexp(l, ['(?<![\w.])' key '=(\d+)'], 'tokens', 'once');
+assert(~isempty(t), 'no %s in: %s', key, l);
+x = str2double(t{1});
+end
+
+function v = io_values(l)
+% the 'i' line "io a=1 b.total=2 ..." -> map name -> number
+v = containers.Map();
+for t = regexp(l{1}, '(\S+)=(-?\d+)', 'tokens')   % keys are whole tokens
+    v(t{1}{1}) = str2double(t{1}{2});
+end
 end
 
 function l = board_lines(cmd, n)

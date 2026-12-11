@@ -5,10 +5,11 @@
  *        (tick 0 = scheduler start) with xTaskDelayUntil, never re-synchronised. Each run:
  *        io_read_<task>() -> <wrapper>_step<i>() -> io_write_<task>() (skipped after a fault).
  * core1: monitor (1 ms, highest priority): watchdog (armed after a 3 s boot grace), missed
- *        deadlines, free stack; a fault is latched until reset and puts every output to its
- *        safe state (io_safe, repeated every 1 ms while the fault lasts).
+ *        deadlines, free stack, PWMI edge-rate windows (PWMI interrupts run on core1); a fault
+ *        is latched until reset and puts every output to its safe state (io_safe, repeated
+ *        every 1 ms while the fault lasts).
  *        diag (lowest priority): USB stdio; 'd' fault / reset cause / per-task statistics,
- *        'v' build id.
+ *        'v' build id, 'i' interface values, 'g' raw pin levels.
  */
 #include <stdio.h>
 #include <string.h>
@@ -160,7 +161,10 @@ static void monitor_task(void *arg)
     TickType_t w = xTaskGetTickCount();
     int armed = 0;
     uint32_t n = 0;
+    io_core1_init();                   /* PWMI edge interrupts: on core1, never on the model core */
     for (;;) {
+        const char *pw = io_core1_tick();
+        if (pw && !fault) fault_set("PWMI over limit", pw);
         if (!armed && time_us_64() - t0_us > BOOT_GRACE_US) { watchdog_enable(WATCHDOG_MS, true); armed = 1; }
         if (armed && !hardfault) watchdog_update();
         uint64_t now = time_us_64() - t0_us;
@@ -202,6 +206,11 @@ static void diag_task(void *arg)
         switch (getchar_timeout_us(0)) {
         case 'd': print_stats(); break;
         case 'v': printf("build {{name}} %s\n", TK_BUILD_ID); break;
+        case 'i': io_print(); break;
+        case 'g':                      /* raw pad levels, 16 samples 50 us apart (wiring checks) */
+            for (int k = 0; k < 16; k++) { printf("%08lx ", (unsigned long)gpio_get_all()); busy_wait_us_32(50); }
+            printf("\n");
+            break;
         default: break;
         }
         vTaskDelay(5);

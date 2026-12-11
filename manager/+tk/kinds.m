@@ -8,7 +8,8 @@ function k = kinds(name)
 %          defaults to the board's)
 %   pins:  which pins of a board fit (tk.assignments): 'in' digital inputs, 'out' digital
 %          outputs, 'adc', 'enc' (A and A + 1 both inputs), 'none' (no DAC on any board yet)
-%   m:     milestone: pin support for M2 kinds comes with Phase 5
+% CNT / ENC deltas are exact below 2^31 counts per read: 2 edges x 1e6 /s x 60 s (longest task)
+% = 1.2e8, so the ranges below guarantee it (tests/toolkit_manager_test.m testPinRules).
 pull = {'pull', {'up', 'down', 'none'}, 'none', [], []};
 inv = {'invert', 'logical', false, [], []};
 k = struct( ...
@@ -28,8 +29,7 @@ k = struct( ...
               {'max_freq', 'number', [], 1, 1e6}}, ...
     'aset',  {[pull; inv], inv, {'vref_mv', 'number', [], 1, 6553}, inv, {}, [pull; inv], [pull; inv], ...
               [pull; {'swap', 'logical', false, [], []}]}, ...
-    'pins',  {'in', 'out', 'adc', 'out', 'none', 'in', 'in', 'enc'}, ...
-    'm',     {1, 1, 1, 1, 2, 2, 2, 2});
+    'pins',  {'in', 'out', 'adc', 'out', 'none', 'in', 'in', 'enc'});
 for i = 1:numel(k)
     if isempty(k(i).set), k(i).set = cell(0, 5); end
     if isempty(k(i).aset), k(i).aset = cell(0, 5); end

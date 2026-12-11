@@ -684,6 +684,43 @@ other pins emits N quadrature steps forward, then back, then reversals at the re
 an ENC (sum of deltas = +4N, then 0); first delta after boot is 0; a noisy PWMI input above its
 limit disables itself and reports `_ok` false without disturbing the model tasks.
 
+Done 2026-12-11 (except the wired bench run, below).
+
+Built: pins for `PWMI` / `CNT` / `ENC` on both RP2040 boards (`tk.assignments`: PWMI edge budget
+from the board table `pwmi_budget`, PIO allocation: first split of the ENC / CNT counts over the
+two blocks that fits 4 state machines and 32 program slots each, PIO0 SM0 + 4 slots for the status
+light); `AOUT` stays rejected (no DAC). Firmware: `counters.pio` (CNT 8 instructions, ENC 24 at
+offset 0) pre-assembled into `io_map.c` like the WS2812 program, so the firmware build still needs
+no pioasm (`testPioPrograms` checks the copies against `work/pioasm`); PWMI interrupts enabled by
+the core1 monitor (`io_core1_init`), 1 ms rate windows and retries in `io_core1_tick`, core0 reads
+under a sequence counter; diagnostics `i` (interface values, CNT / ENC totals) and `g` (raw pins).
+Tests: `testPinRules` (budget, ENC pins, PIO fits / does not fit on both boards, the 2^31 bound
+from the kind ranges), `testInputMath` (CNT edge modes on a random waveform and across 3e9 edges,
+ENC wrap both ways and swap, the PWMI scenario: rounding, timeout, gap, block, retry, fault, clean
+retry), phase4 scenario (generated reads / tables / program loading, a ports-only module refused
+by name), `buildtool firmware` (links), board: the image runs without a fault.
+
+Findings:
+- CNT counts every edge; the level is the parity of X (start in `high` with X = 0), so rising /
+  falling / both and `invert` are C on the delta (`io_cnt_pulses`), one program for all modes, no
+  pad input override.
+- PWMI timestamps are 64-bit (`time_us_64`): no wrap case. Both edges pending in one interrupt
+  (pulse shorter than the latency) are ordered by the current level.
+- The edge-rate guard counts per 1 ms window: limit `ceil(2 x max_freq / 1000) + 2` edges, so it
+  is coarse for a low `max_freq` (never below 3 edges / ms); it protects core1, it does not measure
+  the frequency. Fault rule: over the limit again at a retry `timeout` or later after it first went
+  over; one clean window after a retry ends the episode.
+- First board run hung in `io_init` (board gone from USB, no watchdog yet): the read drained the RX
+  FIFO "until empty", but the CNT program pushes every 3 cycles. Read = FIFO level + 1 pops (as
+  pico-examples). A hang before the scheduler is not covered by the watchdog (armed after the boot
+  grace).
+- A module with only ports (Inport -> Terminator) cannot be compiled: `generate` says so by name.
+
+Open: the wired bench (`manager_scenario('bench')`, tag `RP2040Bench`: GP15 -> GP3 / GP6 / GP7,
+GP13 -> GP4, GP14 -> GP5): the first run had no contact on the jumpers (`g`: GP15 toggles, the
+inputs never do), so CNT / PWMI / ENC values and the over-limit fault are not yet measured on the
+board; also the 1 MHz CNT / ENC limits and the 40 000 edges/s PWMI budget (still provisional).
+
 ### Phase 6 - `toolkit update`
 
 1. Model-level preconditions; refuse when the project or the submodule has uncommitted changes.

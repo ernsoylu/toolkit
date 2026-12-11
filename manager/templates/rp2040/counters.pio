@@ -1,0 +1,61 @@
+; PIO programs of the CNT and ENC interfaces (next_steps.md Phase 5). Not compiled by the firmware
+; build: io_map.c holds them pre-assembled (pioasm -o hex); tests/toolkit_manager_test.m
+; (testPioPrograms) checks that both copies agree. Both programs never block: every loop pass
+; pushes the count without waiting (a full RX FIFO drops it). A read pops the entries the FIFO
+; held when it looked, plus one: that one was pushed afterwards, at most one loop pass (< 0.1 us)
+; later. (Popping until empty never ends: the pushes come faster than the CPU pops.)
+
+; CNT: counts every edge of the JMP pin, X counts down from 0. The level is the parity of X
+; (start in `high`; a low pin falls through to `low` and counts that as an edge): X even = high,
+; X odd = low, so io_cnt_pulses() (io_math.h) derives rising / falling counts from the raw edge count.
+.program tk_cnt
+rise:
+    jmp x--, high         ; low -> high (falls through to `high` when X was 0: same effect)
+high:
+    mov isr, x
+    push noblock
+    jmp pin, high
+    jmp x--, low          ; high -> low
+.wrap_target
+low:
+    mov isr, x
+    push noblock
+    jmp pin, rise
+.wrap
+
+; ENC: x4 quadrature decoding of pins A (IN base) and B (A + 1), count in Y. Adapted from
+; pico-examples pio/quadrature_encoder/quadrature_encoder.pio, Copyright (c) 2023 Raspberry Pi
+; (Trading) Ltd., SPDX-License-Identifier: BSD-3-Clause. Must be loaded at offset 0 (computed jump:
+; PC = previous AB << 2 | current AB, bit 0 = A). A leading B counts down.
+.program tk_enc
+.origin 0
+    jmp update            ; 00 -> 00
+    jmp decrement         ; 00 -> 01
+    jmp increment         ; 00 -> 10
+    jmp update            ; 00 -> 11 (both changed: lost)
+    jmp increment         ; 01 -> 00
+    jmp update            ; 01 -> 01
+    jmp update            ; 01 -> 10 (lost)
+    jmp decrement         ; 01 -> 11
+    jmp decrement         ; 10 -> 00
+    jmp update            ; 10 -> 01 (lost)
+    jmp update            ; 10 -> 10
+    jmp increment         ; 10 -> 11
+    jmp update            ; 11 -> 00 (lost)
+    jmp increment         ; 11 -> 01
+decrement:
+    jmp y--, update       ; 11 -> 10
+.wrap_target
+update:
+    mov isr, y            ; 11 -> 11
+    push noblock
+    out isr, 2            ; previous AB (OSR) ...
+    in pins, 2            ; ... << 2 | current AB
+    mov osr, isr
+    mov pc, isr
+increment:
+    mov y, ~y
+    jmp y--, increment_cont
+increment_cont:
+    mov y, ~y
+.wrap

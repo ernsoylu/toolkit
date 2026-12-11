@@ -246,7 +246,52 @@ for k = 1:size(cases, 1)
         tc.verifySubstring(me.message, cases{k, 3}, cases{k, 1});
     end
 end
-tc.verifyError(@() tk.validate(set(p, 'flow', struct('pin', 3)), {}, ports), 'toolkit:notImplemented', 'CNT: M2');
+tk.validate(set(p, 'flow', struct('pin', 3, 'pull', 'down', 'invert', true)), {}, ports);
+% M2 kinds: PWMI budget, ENC pins, PIO state machines and program slots
+p.interfaces{end+1} = struct('name', 'spd1', 'kind', 'PWMI', 'max_freq', 15000, 'timeout', 0.1);
+p.interfaces{end+1} = struct('name', 'spd2', 'kind', 'PWMI', 'max_freq', 6000, 'timeout', 0.1);
+p.interfaces{end+1} = struct('name', 'wheel', 'kind', 'ENC', 'max_freq', 1000);
+m2 = {
+    'PWMI budget', set(set(p, 'spd1', struct('pin', 4)), 'spd2', struct('pin', 5)), '42000 edges/s'
+    'ENC GP22',    set(p, 'wheel', struct('pin', 22)),                     'does not fit kind ENC'
+    'ENC B used',  set(p, 'wheel', struct('pin', 1)),                      'GP2 is already used by start_btn'
+    'ENC swap',    set(p, 'wheel', struct('pin', 4, 'swap', 1)),           'true or false'
+    };
+for k = 1:size(m2, 1)
+    try
+        tk.validate(m2{k, 2}, {}, ports);
+        tc.verifyFail([m2{k, 1} ': accepted']);
+    catch me
+        tc.verifyEqual(me.identifier, 'toolkit:invalid', m2{k, 1});
+        tc.verifySubstring(me.message, m2{k, 3}, m2{k, 1});
+    end
+end
+tk.validate(set(set(p, 'spd1', struct('pin', 4)), 'wheel', struct('pin', 6, 'swap', true)), {}, ports);
+bad = p;
+bad.interfaces{end}.max_freq = 2e6;
+tc.verifyError(@() tk.validate(bad, {}, ports), 'toolkit:invalid', 'ENC max_freq above 1 MHz');
+bad = p;
+bad.interfaces{end-2}.max_freq = 30000;
+tc.verifyError(@() tk.validate(bad, {}, ports), 'toolkit:invalid', 'PWMI max_freq above 20 kHz');
+% PIO: [ENC CNT] counts that fit / do not fit, pico (8 state machines) and rp2040_zero (7, PIO0 has
+% the status light: ENC and CNT programs do not fit there together)
+fitsP = {'pico', 8, 0; 'pico', 0, 8; 'pico', 2, 6; 'pico', 3, 1; 'rp2040_zero', 1, 6; 'rp2040_zero', 2, 5; 'rp2040_zero', 7, 0};
+for k = 1:size(fitsP, 1)
+    a = tk.assignments(counters(fitsP{k, :}), fitsP{k, 1});
+    pio = vertcat(a.pio);
+    tc.verifyEqual(size(unique(pio, 'rows'), 1), fitsP{k, 2} + fitsP{k, 3}, 'one state machine each');
+    if strcmp(fitsP{k, 1}, 'rp2040_zero')
+        tc.verifyFalse(ismember([0 0], pio, 'rows'), 'PIO0 SM0 is the status light');
+        tc.verifyFalse(any(pio(strcmp({a.kind}, 'ENC'), 1) == 0) && any(pio(strcmp({a.kind}, 'CNT'), 1) == 0), ...
+            'ENC and CNT together in PIO0 with the status light');
+    end
+end
+for c = {'pico', 0, 9; 'pico', 5, 4; 'rp2040_zero', 0, 8; 'rp2040_zero', 4, 4}'
+    tc.verifyError(@() tk.assignments(counters(c{:}), c{1}), 'toolkit:invalid', sprintf('%s %d ENC %d CNT', c{:}));
+end
+% CNT / ENC deltas are exact below 2^31 per read: the kind ranges guarantee it (kinds.m)
+mx = max([tk.kinds('CNT').set{2, 5}, tk.kinds('ENC').set{1, 5}]);
+tc.verifyLessThan(2 * mx * 60, 2^31);
 % PWM: lowest frequency, resolution, accuracy
 c = tk.pwm(1000, 125e6);
 tc.verifyLessThan(abs(c.achieved - 1000), 0.01);
@@ -255,6 +300,25 @@ tc.verifyLessThanOrEqual(c.div16, 4095);
 tc.verifyError(@() tk.pwm(7, 125e6), 'toolkit:invalid');
 tc.verifyEqual(tk.pwm(1.25e6, 125e6).top, 100);
 tc.verifyError(@() tk.pwm(1.3e6, 125e6), 'toolkit:invalid');
+end
+
+function p = counters(board, ne, nc)
+% a project with ne ENC and nc CNT interfaces assigned on BOARD
+p = good_project();
+p.board = board;
+pins = setdiff(tk.boards(board).gpio, [25 16]);
+s = struct();
+for k = 1:ne + nc
+    n = sprintf('c%d', k);
+    if k <= ne
+        p.interfaces{end+1} = struct('name', n, 'kind', 'ENC', 'max_freq', 1000);
+        s.(n) = struct('pin', pins(2 * k - 1));
+    else
+        p.interfaces{end+1} = struct('name', n, 'kind', 'CNT', 'edge', 'rising', 'max_freq', 1000);
+        s.(n) = struct('pin', pins(ne + k));
+    end
+end
+p.assign = struct(board, s);
 end
 
 function testIoMath(tc)
@@ -279,6 +343,111 @@ mv = floor((cnt' * [3300 3000 6553] * 10 + 2047) / 4095);
 tc.verifyEqual(got, [lvl(:)' mv(:)']);
 tc.verifyEqual(got([3 8 13]), top, '100 % = top: always high');
 tc.verifyEqual(got(18), 33000, '4095 counts = vref');
+end
+
+function testInputMath(tc)
+% CNT / ENC deltas and the PWMI state machine of io_math.h, compiled and run on the host
+d = tempname;
+mkdir(d);
+cleanup = onCleanup(@() rmdir(d, 's'));
+tk.template('rp2040/io_math.h', fullfile(d, 'io_math.h'), struct('header', 'test'));
+% CNT: a random pin waveform through the tk_cnt semantics (start in `high` with X = 0, every edge
+% counts X down, mod 2^32), read at random points; oracle = rising / falling edges seen
+rng(7);
+lvl = rand(1, 4000) > 0.5;
+x = 0; prev = []; up = 0; dn = 0; cur = 1;
+rows = zeros(0, 5);                                  % prev, now, all, rising, falling
+for k = 1:numel(lvl)
+    if lvl(k) ~= cur
+        x = mod(x - 1, 2^32);
+        if ~isempty(prev), up = up + lvl(k); dn = dn + ~lvl(k); end
+        cur = lvl(k);
+    end
+    if k == 1 || rand < 0.05
+        if ~isempty(prev), rows(end+1, :) = [prev x up + dn up dn]; end %#ok<AGROW>
+        prev = x; up = 0; dn = 0;
+    end
+end
+big = 3e9 + 1;                                       % far beyond 2^31 edges: still exact mod 2^32
+rows(end+1, :) = [5 mod(5 - big, 2^32) big ceil(big / 2) floor(big / 2)];   % 5 odd: low -> first edge rises
+rows(end+1, :) = [4 mod(4 - big, 2^32) big floor(big / 2) ceil(big / 2)];
+enc = [5 2^32-2 0 7; 2^32-2 5 0 -7; 5 2^32-2 1 -7; 0 2^31-1 0 -(2^31-1); 7 7 1 0];   % prev, now, swap, counts
+src = sprintf(['#include <stdio.h>\n#include "io_math.h"\nstatic const unsigned long C[][2] = {%s};\n' ...
+    'static const unsigned long E[][3] = {%s};\nint main(void) {\n' ...
+    '  for (unsigned i = 0; i < sizeof C / sizeof C[0]; i++) for (unsigned m = 0; m < 3; m++)\n' ...
+    '    printf("%%lu ", (unsigned long)io_cnt_pulses((uint32_t)C[i][0], (uint32_t)C[i][1], m));\n' ...
+    '  for (unsigned i = 0; i < sizeof E / sizeof E[0]; i++)\n' ...
+    '    printf("%%ld ", (long)io_enc_counts((uint32_t)E[i][0], (uint32_t)E[i][1], E[i][2] != 0u));\n' ...
+    '  printf("\\n");\n%s  return 0;\n}\n'], ...
+    strjoin(compose('{%.0ful, %.0ful}', rows(:, 1:2)), ', '), strjoin(compose('{%.0ful, %.0ful, %.0ful}', enc(:, 1:3)), ', '), ...
+    pwmi_driver());
+tk.write_text(fullfile(d, 't.c'), src);
+tk.run({'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-o', fullfile(d, 't'), fullfile(d, 't.c')});
+out = splitlines(strtrim(tk.run({fullfile(d, 't')})));
+got = sscanf(out{1}, '%f')';
+n = size(rows, 1);
+tc.verifyGreaterThan(n, 100);
+tc.verifyEqual(got(1:3 * n), reshape(rows(:, 3:5)', 1, []), 'CNT: every / rising / falling edges');
+tc.verifyEqual(got(3 * n + 1:end), enc(:, 4)', 'ENC: wrap both ways, swap');
+% PWMI: timeout 100 ms, limit 4 edges per window; each line: label, then the values printed
+want = {
+    'start',    [0 0 0]                     % nothing yet: not ok, duty by level 0, freq 0
+    'period',   [1 2500 10000]              % rise 1000, fall 1250, rise 2000: 1 kHz, 25 %
+    'round',    [1 3333 3333333]            % period 3 us, high 1 us: rounded
+    'timeout',  [0 10000 0]                 % 100.001 ms without an edge, level high
+    'gap',      [0 0 0]                     % first rise after a gap > timeout: no period
+    'resume',   [1 5000 5000]               % the next period counts again (500 Hz)
+    'block',    [1 1 0 0]                   % 4 edges counted, 5th in one window: blocked (1), not ok, freq 0
+    'early',    0                           % no retry 50 ms after the block
+    'retry',    1                           % retried 100 ms after
+    'fault',    2                           % over again >= timeout after it first went over
+    'clean',    [1 0 1]                     % other input: retried, cleared by a clean window, over again: 1, not 2
+    };
+for k = 1:size(want, 1)
+    l = out{k + 1};
+    tc.verifyTrue(startsWith(l, [want{k, 1} ' ']), sprintf('line %d: %s', k + 1, l));
+    tc.verifyEqual(sscanf(l(numel(want{k, 1}) + 2:end), '%f')', want{k, 2}, want{k, 1});
+end
+end
+
+function testPioPrograms(tc)
+% the pre-assembled PIO words in io_map.c = pioasm of templates/rp2040/counters.pio (needs the
+% pioasm built for the firmware level, work/pioasm)
+r = fileparts(fileparts(mfilename('fullpath')));
+pa = fullfile(r, 'work', 'pioasm', 'pioasm', 'pioasm');
+tc.assumeTrue(isfile(pa), 'no pioasm in work/pioasm');
+t = fullfile(r, 'manager', 'templates', 'rp2040');
+out = tk.run({'env', '-u', 'LD_LIBRARY_PATH', pa, '-o', 'c-sdk', fullfile(t, 'counters.pio'), '/dev/stdout'});
+c = fileread(fullfile(t, 'io_map.c'));
+for n = {'cnt', 'enc'}
+    w = regexp(out, ['tk_' n{1} '_program_instructions\[\] = \{(.*?)\};'], 'tokens', 'once');
+    a = regexp(c, ['io_' n{1} '_insn\[\] = \{[^\n]*\n(.*?)\};'], 'tokens', 'once');
+    tc.verifyEqual(regexp(a{1}, '0x[0-9a-f]{4}', 'match'), regexp(w{1}, '0x[0-9a-f]{4}', 'match'), n{1});
+end
+end
+
+function t = pwmi_driver()
+% C statements for testInputMath: the PWMI scenario lines
+t = [ ...
+    '  io_pwmi_t s = { .timeout_us = 100000u, .limit = 4u }; uint16_t du; uint32_t fr; int ok;\n' ...
+    '#define V(lab, now, lvl) ok = io_pwmi_value(&s.pub, now, s.timeout_us, lvl, &du, &fr); ' ...
+    'printf(lab " %%d %%u %%lu\\n", ok, (unsigned)du, (unsigned long)fr)\n' ...
+    '  V("start", 0, 0);\n' ...
+    '  io_pwmi_edge(&s, 1000, 1); io_pwmi_edge(&s, 1250, 0); io_pwmi_edge(&s, 2000, 1); V("period", 2100, 0);\n' ...
+    '  io_pwmi_tick(&s, 2500); io_pwmi_edge(&s, 3000, 0); io_pwmi_edge(&s, 3000, 1); io_pwmi_edge(&s, 3001, 0); io_pwmi_edge(&s, 3003, 1);\n' ...
+    '  V("round", 3004, 0);\n' ...
+    '  io_pwmi_tick(&s, 4000); V("timeout", 103004, 1);\n' ...
+    '  io_pwmi_tick(&s, 200000); io_pwmi_edge(&s, 200500, 0); io_pwmi_edge(&s, 300000, 1); V("gap", 300001, 0);\n' ...
+    '  io_pwmi_edge(&s, 301000, 0); io_pwmi_edge(&s, 302000, 1); V("resume", 302001, 0);\n' ...
+    '  io_pwmi_tick(&s, 400000); int r[5]; for (int i = 0; i < 5; i++) r[i] = io_pwmi_edge(&s, 400100u + 10u * i, i & 1);\n' ...
+    '  ok = io_pwmi_value(&s.pub, 400200, s.timeout_us, 0, &du, &fr); printf("block %%d %%d %%d %%lu\\n", r[3] == 0, r[4], ok, (unsigned long)fr);\n' ...
+    '  printf("early %%d\\n", io_pwmi_tick(&s, 450140));\n' ...
+    '  printf("retry %%d\\n", io_pwmi_tick(&s, 500140));\n' ...
+    '  for (int i = 0; i < 5; i++) { r[i] = io_pwmi_edge(&s, 500200u + 10u * i, i & 1); } printf("fault %%d\\n", r[4]);\n' ...
+    '  io_pwmi_t c = { .timeout_us = 100000u, .limit = 4u }; for (int i = 0; i < 5; i++) r[i] = io_pwmi_edge(&c, 1000u + i, i & 1);\n' ...
+    '  int a = io_pwmi_tick(&c, 101004); io_pwmi_tick(&c, 102004); int o = c.over;\n' ...
+    '  for (int i = 0; i < 5; i++) { r[i] = io_pwmi_edge(&c, 300000u + i, i & 1); } printf("clean %%d %%d %%d\\n", a, o, r[4]);\n'];
+t = sprintf(t);
 end
 
 function testInputHash(tc)

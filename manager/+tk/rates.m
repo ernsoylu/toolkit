@@ -39,6 +39,10 @@ try
     feval(m, [], [], [], 'compile');
 catch me
     if ~loaded, close_system(m, 0); end
+    if strcmp(me.identifier, 'Simulink:Engine:NoBlocksInModel')
+        error('toolkit:invalid', ['%s has no logic yet (only ports and virtual blocks): Simulink cannot ' ...
+            'compile or generate code for it. Add its blocks, or remove the module.'], m);
+    end
     rethrow(me);
 end
 c = onCleanup(@() done(m, loaded));             % one cleanup: term before close

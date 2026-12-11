@@ -177,6 +177,11 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   CMake out of source in `work/fw/build`; picotool from `PICOTOOL_FETCH_FROM_GIT_PATH` (default
   `~/pico/picotool-cache`, one copy per host). The WS2812 status program is pre-assembled in
   `main.c` (no pioasm).
+- PIO counters (`CNT` / `ENC`, `templates/rp2040/counters.pio`, pre-assembled into `io_map.c`;
+  `testPioPrograms` compares with `work/pioasm`): the programs push every loop pass, faster than
+  the CPU pops, so never read "until the RX FIFO is empty" (hangs `io_init` before the watchdog is
+  armed: board off USB, needs BOOTSEL); pop the FIFO level + 1. CNT logic (edge modes from the
+  parity of X), ENC deltas and the PWMI state machine are plain C in `io_math.h` (host tests).
 - Firmware scenarios: `tests/toolkit_firmware_test.m` (class-based for the `Firmware` / `RP2040`
   tags; `buildtool firmware`), not in `buildtool check`. Shared base project: `manager_fixture`.
 - Helpers inside a MATLAB function: subfunctions, not nested functions (a nested helper's `c` / `k`

@@ -2,13 +2,14 @@ function [a, fit] = assignments(p, board)
 %ASSIGNMENTS Pin assignments of one board, checked against its pin rules (next_steps.md section 6)
 %   and completed with defaults; errors (toolkit:invalid) name the field.
 %   a:   struct array, one per assigned interface: name, kind, pin, pull, invert, swap, vref_mv,
-%        adc (channel or []), pwm (tk.pwm + slice, chan; [] if not PWMO), field
+%        adc (channel or []), pwm (tk.pwm + slice, chan; [] if not PWMO), pio ([block sm] of a
+%        CNT / ENC, else []), field
 %   fit: @(kind) pins of the board that fit an interface of that kind
 b = tk.boards(board);
 inp = setdiff(b.gpio, b.out_only);
 fit = @(kind) pins_for(tk.kinds(kind).pins, b, inp);
 a = struct('name', {}, 'kind', {}, 'pin', {}, 'pull', {}, 'invert', {}, 'swap', {}, ...
-    'vref_mv', {}, 'adc', {}, 'pwm', {}, 'field', {});
+    'vref_mv', {}, 'adc', {}, 'pwm', {}, 'pio', {}, 'field', {});
 if ~isfield(p, 'assign') || ~isfield(p.assign, board), return; end
 s = p.assign.(board);
 ifaces = cellfun(@(i) i.name, p.interfaces, 'UniformOutput', false);
@@ -30,15 +31,12 @@ for n = fieldnames(s)'
     if isempty(ok)
         bad('%s: no pin of board %s can provide kind %s (no DAC)', f, board, kd.name);
     end
-    if kd.m > 1
-        error('toolkit:notImplemented', '%s: pins for %s interfaces come with milestone M2.', f, kd.name);
-    end
     pin = x.pin;
     if ~isnumeric(pin) || ~isscalar(pin) || ~any(pin == ok)
         bad('%s.pin: %s does not fit kind %s on board %s (allowed: %s)', f, pin_text(pin), kd.name, board, tk.pin_ranges(ok));
     end
     r = struct('name', n{1}, 'kind', kd.name, 'pin', pin, 'pull', 'none', 'invert', false, ...
-        'swap', false, 'vref_mv', b.vref_mv, 'adc', [], 'pwm', [], 'field', f);
+        'swap', false, 'vref_mv', b.vref_mv, 'adc', [], 'pwm', [], 'pio', [], 'field', f);
     for k = 1:size(kd.aset, 1)
         key = kd.aset{k, 1};
         if ~isfield(x, key), continue; end
@@ -69,6 +67,16 @@ for n = fieldnames(s)'
     end
     a(end+1) = r; %#ok<AGROW>
 end
+% PWMI: all inputs together within the board's edge budget (2 edges per period)
+pw = a(strcmp({a.kind}, 'PWMI'));
+if ~isempty(pw)
+    mf = cellfun(@(n) p.interfaces{strcmp(ifaces, n)}.max_freq, {pw.name});
+    if 2 * sum(mf) > b.pwmi_budget
+        bad('%s.pin: PWMI inputs together reach %g edges/s (2 x max_freq each), above the %d edges/s of board %s', ...
+            pw(end).field, 2 * sum(mf), b.pwmi_budget, board);
+    end
+end
+a = pio_alloc(a, b, board);
 % PWM: one interface per slice channel (GPn and GPn+16 share one), one frequency per slice
 w = a(strcmp({a.kind}, 'PWMO'));
 for k = 1:numel(w)
@@ -85,6 +93,37 @@ for k = 1:numel(w)
         end
     end
 end
+end
+
+function a = pio_alloc(a, b, board)
+% CNT / ENC -> [PIO block, state machine]. A block has 4 state machines and 32 program slots: ENC
+% takes 24 (at offset 0), CNT 8; the status light holds state machine 0 and 4 slots of PIO0.
+% Picks the first split of ENC / CNT counts over the two blocks that fits.
+k = find(ismember({a.kind}, {'CNT', 'ENC'}));
+if isempty(k), return; end
+isE = strcmp({a(k).kind}, 'ENC');
+ne = sum(isE); nc = sum(~isE);
+res = [~isempty(b.ws2812) 0];
+fits = @(e, c, blk) e + c <= 4 - res(blk) && 24 * (e > 0) + 8 * (c > 0) + 4 * res(blk) <= 32;
+for e0 = 0:ne
+    for c0 = 0:nc
+        if fits(e0, c0, 1) && fits(ne - e0, nc - c0, 2)
+            sm = res;                                          % next free state machine per block
+            n = [e0 c0];                                       % ENC / CNT still to place in PIO0
+            for j = [k(isE) k(~isE)]
+                t = 1 + strcmp(a(j).kind, 'CNT');
+                blk = 2 - (n(t) > 0);
+                n(t) = n(t) - (blk == 1);
+                a(j).pio = [blk - 1, sm(blk)];
+                sm(blk) = sm(blk) + 1;
+            end
+            return
+        end
+    end
+end
+bad(['%s.pin: %d ENC + %d CNT do not fit the PIO of board %s (%d state machines; per block of 4: ' ...
+    'ENC 24 and CNT 8 of 32 program slots%s)'], a(k(end)).field, ne, nc, board, 8 - res(1), ...
+    repmat(', the status light takes PIO0 state machine 0 and 4 slots', 1, res(1)));
 end
 
 function q = pins_for(cls, b, inp)

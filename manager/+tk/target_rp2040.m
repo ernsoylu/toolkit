@@ -1,6 +1,6 @@
 function target_rp2040(root, p, w, hdr)
 %TARGET_RP2040 Write target/rp2040/ from project.json and the wiring (tk.wiring): CMakeLists.txt,
-%   FreeRTOSConfig.h, main.c, io_map.c / io_map.h, io_math.h, README.md (next_steps.md Phase 4).
+%   FreeRTOSConfig.h, main.c, io_map.c / io_map.h, io_math.h, README.md (next_steps.md Phases 4, 5).
 %   Only assigned interfaces of the active board get pin code (build refuses unassigned ones).
 %   Task k (fastest first) calls <name>_wrapper_step<k-1> (<name>_wrapper_step with one task).
 d = fullfile(root, 'target', 'rp2040');
@@ -17,16 +17,50 @@ rd = cell(1, n); wt = cell(1, n);
 init = {}; safe = {}; summary = {}; outs = {};
 if any(strcmp({a.kind}, 'AIN')), init{end+1} = '    adc_init();'; end
 slices = [];
+ctr = {}; pwmi = {}; pr = {};
 for x = a
     i = p.interfaces{cellfun(@(q) strcmp(q.name, x.name), p.interfaces)};
     P = x.pin;
-    summary{end+1} = sprintf(' *   %-16s %-5s GP%d', x.name, x.kind, P); %#ok<AGROW>
+    pins = sprintf('GP%d', P);
+    if strcmp(x.kind, 'ENC'), pins = sprintf('GP%d (A) GP%d (B)', P, P + 1); end
+    summary{end+1} = sprintf(' *   %-16s %-5s %s', x.name, x.kind, pins); %#ok<AGROW>
+    if any(strcmp(x.kind, {'DI', 'PWMI', 'CNT', 'ENC'}))
+        for q = P:P + strcmp(x.kind, 'ENC')
+            init{end+1} = sprintf('    gpio_init(%d); gpio_set_dir(%d, GPIO_IN); gpio_set_pulls(%d, %s, %s);', ...
+                q, q, q, cbool(strcmp(x.pull, 'up')), cbool(strcmp(x.pull, 'down'))); %#ok<AGROW>
+        end
+    end
+    pr{end+1} = print_item(x.kind, x.name, numel(ctr)); %#ok<AGROW>
     switch x.kind
         case 'DI'
-            pu = strcmp(x.pull, 'up'); pd = strcmp(x.pull, 'down');
-            init{end+1} = sprintf('    gpio_init(%d); gpio_set_dir(%d, GPIO_IN); gpio_set_pulls(%d, %s, %s);', ...
-                P, P, P, cbool(pu), cbool(pd)); %#ok<AGROW>
             rd = add(rd, owner(w, x.name), sprintf('    %s = %sgpio_get(%d);', x.name, neg(x.invert), P));
+        case {'CNT', 'ENC'}
+            j = numel(ctr);
+            ctr{end+1} = sprintf('    { pio%d, %d, %d, %s, 0 },   /* %s */', x.pio(1), x.pio(2), P, ...
+                cbool(strcmp(x.kind, 'ENC')), x.name); %#ok<AGROW>
+            if strcmp(x.kind, 'ENC')
+                rd = add(rd, owner(w, x.name), sprintf('    %s = io_enc_read(&io_ctr[%d], %s);', x.name, j, cbool(x.swap)));
+            else
+                mode = 0;                                   % both edges; else 1: low -> high, 2: high -> low
+                if ~strcmp(i.edge, 'both'), mode = 2 - xor(strcmp(i.edge, 'rising'), x.invert); end
+                rd = add(rd, owner(w, x.name), sprintf('    %s = io_cnt_read(&io_ctr[%d], %du);   /* %s edges%s */', ...
+                    x.name, j, mode, i.edge, inverted(x.invert)));
+            end
+        case 'PWMI'
+            j = numel(pwmi);
+            pwmi{end+1} = sprintf('    { "%s", %d, %s, 0, 0, { .timeout_us = %du, .limit = %du } },', x.name, P, ...
+                cbool(x.invert), round(i.timeout * 1e6), ceil(2 * i.max_freq / 1000) + 2); %#ok<AGROW>
+            port = {x.name, [x.name '_freq'], [x.name '_ok']};
+            own = cellfun(@(q) owner(w, q), port, 'UniformOutput', false);
+            for k = unique([own{:}])
+                mine = cellfun(@(o) isequal(o, k), own);
+                asg = '';
+                if mine(1), asg = [asg sprintf(' %s = d;', port{1})]; end %#ok<AGROW>
+                if mine(2), asg = [asg sprintf(' %s = f;', port{2})]; end %#ok<AGROW>
+                call = sprintf('io_pwmi_read(&io_pwmi[%d], &d, &f);', j);
+                if mine(3), call = sprintf('%s = %s', port{3}, call); else, call = ['(void)' call]; end
+                rd = add(rd, k, sprintf('    { uint16_t d; uint32_t f; %s%s }', call, asg));
+            end
         case 'AIN'
             init{end+1} = sprintf('    adc_gpio_init(%d);', P); %#ok<AGROW>
             rd = add(rd, owner(w, x.name), sprintf('    %s = io_ain_mv10(io_adc_read(%d), %du, %du);', ...
@@ -63,6 +97,17 @@ for x = a
     end
 end
 for s = slices, init{end+1} = sprintf('    pwm_set_enabled(%d, true);', s); end %#ok<AGROW>
+% CNT / ENC: load each block's programs (ENC at offset 0), then start the state machines
+c = a(ismember({a.kind}, {'CNT', 'ENC'}));
+for blk = 0:1
+    in = arrayfun(@(y) y.pio(1), c) == blk;
+    for kd = {'ENC', 'CNT'}
+        on = find(in & strcmp({c.kind}, kd{1}));
+        if isempty(on), continue; end
+        st = arrayfun(@(q) sprintf(' io_ctr_start(&io_ctr[%d], off);', q - 1), on, 'UniformOutput', false);   % c = io_ctr order
+        init{end+1} = sprintf('    { uint off = pio_add_program(pio%d, &io_%s_program);%s }', blk, lower(kd{1}), [st{:}]); %#ok<AGROW>
+    end
+end
 
 decls = {};
 fns = {};
@@ -87,6 +132,10 @@ v = struct('header', hdr, 'name', p.name, 'board', p.board, 'wrapper', wr, 'pico
     'safe', strjoin(safe, newline), 'summary', strjoin(summary, newline), ...
     'outputs', strjoin(outs, newline));
 v.tasks_c = strjoin(fns, newline);
+v.defs = sprintf('#define IO_N_CTR %d\n#define IO_N_PWMI %d', numel(ctr), numel(pwmi));
+v.ctr_table = strjoin(ctr, newline);
+v.pwmi_table = strjoin(pwmi, newline);
+v.print = strjoin(pr, newline);
 tk.template('rp2040/CMakeLists.txt', fullfile(d, 'CMakeLists.txt'), v);
 tk.template('rp2040/FreeRTOSConfig.h', fullfile(d, 'FreeRTOSConfig.h'), v);
 tk.template('rp2040/main.c', fullfile(d, 'main.c'), v);
@@ -95,6 +144,27 @@ tk.template('rp2040/io_math.h', fullfile(d, 'io_math.h'), v);
 tk.template('rp2040/io_map.c', fullfile(d, 'io_map.c'), setfield(v, 'tasks', v.tasks_c)); %#ok<SFLD>
 tk.template('rp2040/README.md', fullfile(d, 'README.md'), v);
 
+end
+
+function t = print_item(kind, n, j)
+% printf of io_print ('i'): name=value per port; CNT / ENC also .total / .reads (j: io_ctr index)
+switch kind
+    case {'DI', 'DO'}
+        t = sprintf('    printf(" %s=%%d", (int)(%s != 0));', n, n);
+    case {'AIN', 'PWMO'}
+        t = sprintf('    printf(" %s=%%lu", (unsigned long)%s);', n, n);
+    case 'CNT'
+        t = sprintf(['    printf(" %s=%%lu %s.total=%%lu %s.reads=%%lu", (unsigned long)%s, ' ...
+            '(unsigned long)io_ctr[%d].total, (unsigned long)io_ctr[%d].reads);'], n, n, n, n, j, j);
+    case 'ENC'
+        t = sprintf(['    printf(" %s=%%ld %s.total=%%ld %s.reads=%%lu", (long)%s, ' ...
+            '(long)(int32_t)io_ctr[%d].total, (unsigned long)io_ctr[%d].reads);'], n, n, n, n, j, j);
+    case 'PWMI'
+        t = sprintf('    printf(" %s=%%lu %s_freq=%%lu %s_ok=%%d", (unsigned long)%s, (unsigned long)%s_freq, (int)(%s_ok != 0));', ...
+            n, n, n, n, n, n);
+    otherwise
+        t = '';
+end
 end
 
 function c = add(c, k, s)

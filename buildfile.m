@@ -28,10 +28,10 @@ run_suite(s, "pil_" + lower(tgt) + "_" + strtrim(string(sha)));
 end
 
 function firmwareTask(~)
-% Project manager firmware scenario (tag Firmware, without the board case RP2040)
+% Project manager firmware scenario (tag Firmware, without the board cases RP2040 / RP2040Bench)
 open_project("None");
 s = testsuite('tests/toolkit_firmware_test.m');
-run_suite(s(~cellfun(@(t) any(strcmp(t, 'RP2040')), {s.Tags})), "firmware");
+run_suite(s(~cellfun(@(t) any(startsWith(t, 'RP2040')), {s.Tags})), "firmware");   % RP2040, RP2040Bench: boards
 end
 
 function regenerateTask(~)

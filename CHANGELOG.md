@@ -3,6 +3,17 @@
 Format: one section per release, newest first. Interface changes (types, constants, enums,
 block behaviour visible to a consumer) are marked **interface**.
 
+## Unreleased
+
+### Added
+- Project manager: pins for `PWMI` (core1 edge interrupts, timeout, edge-rate guard with fault),
+  `CNT` (PIO edge counter, rising / falling / both) and `ENC` (PIO x4 quadrature decoder) on the
+  RP2040 boards; validation of the PWMI edge budget and of the PIO state machines and program
+  slots. Tests `testInputMath` (host-compiled CNT / ENC / PWMI logic), `testPioPrograms`.
+- Firmware diagnostics `i` (interface values, CNT / ENC totals) and `g` (raw pin levels).
+- `toolkit generate` names a module that has only ports and virtual blocks (Simulink cannot compile
+  it) instead of the raw Simulink error.
+
 ## v0.1.0 (2026-12-11)
 
 First release (milestone M1 of the project manager, `next_steps.md`). Open in this release (bench

@@ -154,8 +154,18 @@ toolkit flash             % flashes the last build if it still matches the proje
 error nothing has changed.
 
 - Boards: `pico`, `rp2040_zero`; `esp8266` holds interfaces, models and wrapper only (`build`
-  not implemented yet). Interface kinds with pins in v0.1: `DI`, `DO`, `AIN` (pin voltage in mV),
-  `PWMO` (duty in %). `PWMI`, `CNT`, `ENC`, `AOUT` can be declared and wired; their pins come later.
+  not implemented yet). Interface kinds: `DI`, `DO`, `AIN` (pin voltage in mV), `PWMO` (duty in
+  %), `PWMI` (duty, frequency and a valid flag; edge interrupts on core1), `CNT` (pulses since the
+  previous run of its task; rising / falling / both edges), `ENC` (quadrature A/B on two adjacent
+  pins, x4, counts since the previous run, positive = A leads B). `CNT` and `ENC` use one PIO state
+  machine each (8 per board, 7 on the `rp2040_zero`). `AOUT` can be declared and wired; no board
+  has a DAC yet.
+- `PWMI`: no edge for `timeout` (or no complete period yet) gives frequency 0, duty 0 or 100 % by
+  the pin level and `_ok` false. An edge-rate guard protects core1: more than
+  `ceil(2 x max_freq / 1000) + 2` edges in one 1 ms window switch the input's interrupt off (`_ok`
+  false; coarse for a low `max_freq`: never below 3 edges per ms); it is retried after 100 ms, and
+  still over its limit `timeout` after it first went over latches the fault `PWMI over limit`.
+  All `PWMI` together stay within 40 000 edges/s (2 x `max_freq` each).
 - Tasks have harmonic periods in whole ms. A module runs in one task at the rate `Ts_<module>`
   (generated): set `TaskRate = Ts_<module>` on every lib_signal / lib_timers block of a module
   (they default to the literal 0.01); `generate` rejects a module that compiles at another rate.
@@ -169,7 +179,10 @@ error nothing has changed.
   init and safe state. Until the firmware starts, pins are not driven: an output that must stay
   safe through reset needs an external pull resistor.
 - USB serial: `d` prints the fault state, reset cause and per task runs / execution time /
-  lateness / free stack; `v` prints the build id (also checked by `toolkit flash`).
+  lateness / free stack; `v` prints the build id (also checked by `toolkit flash`); `i` prints
+  every assigned interface's value as the model last saw / wrote it (`CNT` / `ENC` also the sum
+  since boot and the number of reads); `g` prints the raw pin levels, 16 samples 50 us apart
+  (wiring checks).
 - The firmware links FreeRTOS (MIT) and the Pico SDK (BSD 3-Clause); the toolkit itself is
   PolyForm Noncommercial (see Licence).
 

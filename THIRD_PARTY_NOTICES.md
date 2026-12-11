@@ -6,6 +6,7 @@ targets build against. The toolkit's own licence is in `LICENSE.md` (PolyForm No
 | Item | Where | Origin | Licence / terms |
 |------|-------|--------|-----------------|
 | `pico_sdk_import.cmake` | `pil/rp2040/` | Copy of `external/pico_sdk_import.cmake` from the Raspberry Pi Pico SDK 2.1.1 (Raspberry Pi (Trading) Ltd) | BSD 3-Clause, notice kept in the file header |
+| `tk_enc` PIO program | `manager/templates/rp2040/counters.pio`, `io_map.c` (copied into generated projects) | Adapted from `pio/quadrature_encoder/quadrature_encoder.pio` of pico-examples (Raspberry Pi (Trading) Ltd) | BSD 3-Clause, notice kept in the source comment |
 | `RP2040.pdf` | `docs/` | RP2040 datasheet, Raspberry Pi Ltd, unmodified copy | Raspberry Pi Ltd's terms stated in the document. Check them before redistribution. |
 | `esp8266-technical_reference_en.pdf` | `docs/` | ESP8266 Technical Reference, Espressif Systems, unmodified copy | Espressif's terms stated in the document. Check them before redistribution. |
 
