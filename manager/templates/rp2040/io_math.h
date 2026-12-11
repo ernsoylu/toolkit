@@ -1,5 +1,5 @@
 /* {{header}}
- * Integer conversions and input logic of io_map.c (plain C, no SDK: tests/toolkit_manager_test.m
+ * Integer conversions and input logic of io_map.c, deadline check of main.c (plain C, no SDK: tests/toolkit_manager_test.m
  * compiles this file on the host and checks it).
  */
 #ifndef IO_MATH_H
@@ -115,5 +115,15 @@ static inline bool io_pwmi_value(const io_pwmi_pub_t *p, uint64_t now, uint32_t 
     *freq10 = (10000000u + T / 2u) / T;
     *duty = (uint16_t)(d > 10000u ? 10000u : d);
     return true;
+}
+
+/* monitor (main.c): has a task missed a deadline? `runs` = releases completed (mod 2^32: wraps
+ * after 49.7 days at 1 ms), `now_us` since t0; release r is due by (r + 1) * period + slack.
+ * Compared mod 2^32 like runs, so the wrap never looks like a miss. */
+static inline bool io_deadline_missed(uint64_t now_us, uint32_t runs, uint32_t period_us, uint32_t slack_us)
+{
+    if (now_us <= slack_us) return false;
+    uint32_t due = (uint32_t)((now_us - slack_us - 1u) / period_us);   /* releases that must be complete */
+    return (int32_t)(due - runs) > 0;
 }
 #endif

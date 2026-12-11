@@ -1,6 +1,7 @@
 function plan = buildfile
 %BUILDFILE Build tasks of the toolkit project (run with buildtool from the project root).
 %   buildtool              % = buildtool check: host suite (MIL/SIL) + toolkit_checks, no board
+%   buildtool ci           % the unlicensed subset of check (GitHub-hosted CI: no Coder / Coverage)
 %   buildtool pil          % the 5 PIL cases on the board selected by TOOLKIT_PIL_TARGET
 %   buildtool firmware     % project manager firmware build (Pico SDK + FreeRTOS, no board)
 %   buildtool regenerate   % rebuild every library and test model (builder order matters)
@@ -15,6 +16,21 @@ function checkTask(~)
 open_project("None");
 s = testsuite('tests/toolkit_test.mldatx'); s = s(~contains({s.Name}, 'PIL'));
 run_suite([s, testsuite('tests/toolkit_checks_test.m'), testsuite('tests/toolkit_manager_test.m')], "host");
+end
+
+function ciTask(~)
+% GitHub-hosted CI (.github/workflows/ci.yml): the part of `check` that runs without Simulink /
+% Embedded Coder, Simulink Coverage, a licence for child MATLAB processes or pioasm, i.e. the MIL
+% cases, the model checks and the manager's in-process tests. The rest (SIL, code checks,
+% coverage, scenarios) needs a licensed machine: buildtool check.
+open_project("None");
+s = [testsuite('tests/toolkit_test.mldatx'), testsuite('tests/toolkit_checks_test.m'), ...
+     testsuite('tests/toolkit_manager_test.m')];
+n = string({s.Name});
+licensed = contains(n, ["SIL" "PIL"]) | endsWith(n, ["Scenario" "/testIntegerCode" ...
+    "/testConsumerExample" "/testTimerCoverage" "/testPioPrograms"]);
+fprintf('ci: %d tests, %d left to buildtool check (licensed products)\n', sum(~licensed), sum(licensed));
+run_suite(s(~licensed), "ci");
 end
 
 function pilTask(~)

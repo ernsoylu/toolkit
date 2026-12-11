@@ -28,9 +28,9 @@ contact the author. When passing the toolkit on, include `LICENSE.md` with its
 
 ```
 toolkit.prj                 Simulink project (open this first)
-buildfile.m                 buildtool tasks: check (default), pil, firmware, regenerate
+buildfile.m                 buildtool tasks: check (default), ci, pil, firmware, regenerate
 manager/                    project manager: toolkit.m (commands), +tk/ (logic), templates/ (generated project files)
-.github/workflows/ci.yml    runs buildtool check on push
+.github/workflows/ci.yml    runs buildtool ci on push
 examples/
   temp_control.slx          consumer example: RangeCheck + SignalQualifier + PI heater control (links toolkit.sldd only)
   build_temp_control.m      regenerates temp_control + its trace and expected outputs (temp_control_io.mat)
@@ -811,6 +811,7 @@ in each harness copy of its configuration.
 ```matlab
 openProject('toolkit.prj')
 buildtool                                                  % = buildtool check: 14 MIL/SIL cases + toolkit_checks_test
+buildtool ci                                               % the unlicensed subset of check (what GitHub CI runs)
 buildtool pil                                              % the 6 PIL cases (TOOLKIT_PIL_TARGET = RP2040 / ESP8266)
 buildtool firmware                                         % project manager firmware build (SDK, compiler, FreeRTOS)
 buildtool regenerate                                       % rebuild all libraries and test models, in order
@@ -822,7 +823,11 @@ results = runtests('tests/toolkit_checks_test.m')          % masks, enums, confi
 ```
 
 `buildtool` writes JUnit results to `work/results` and fails on any failed or incomplete test;
-`.github/workflows/ci.yml` runs `buildtool check` on every push (`TOOLKIT_PIL_TARGET=None`).
+`.github/workflows/ci.yml` runs `buildtool ci` on every push (`TOOLKIT_PIL_TARGET=None`): the
+MIL cases, the model checks and the manager's in-process tests. The public-repository licence of
+the MathWorks actions has no code generation, no Simulink Coverage and no licence for the child
+MATLAB processes of the manager scenarios, so SIL, code checks, coverage and scenarios run only in
+`buildtool check` on a licensed machine: run it before every push.
 `regenerate` restores the last committed models with git if a builder fails (builders delete
 their model before saving the new one).
 

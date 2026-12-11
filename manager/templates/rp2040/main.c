@@ -20,6 +20,7 @@
 #include "pico/bootrom.h"
 #include "hardware/watchdog.h"
 #include "io_map.h"
+#include "io_math.h"
 #include "{{wrapper}}.h"
 
 {{status}}
@@ -112,10 +113,14 @@ static void fault_set(const char *reason, const char *task)
 }
 
 /* HardFault on either core: outputs safe at once, the cause survives the watchdog reset; arms
- * the watchdog itself (a fault inside the boot grace would otherwise hang until power-off) */
+ * the watchdog itself (a fault inside the boot grace would otherwise hang until power-off).
+ * Latches `fault` without the lock (the faulting code may hold it): a core0 model task that is
+ * still running then stops writing outputs, and the core1 monitor keeps them safe. */
 void isr_hardfault(void)
 {
     hardfault = 1;
+    if (!fault) { fault_reason = "HardFault"; fault_task = "-"; fault_at_us = time_us_64() - t0_us; }
+    fault = 1;
     watchdog_hw->scratch[0] = HARDFAULT_MAGIC;
     io_safe();
     watchdog_enable(WATCHDOG_MS, true);
@@ -133,13 +138,18 @@ static void model_task(void *arg)
 {
     model_task_t *t = arg;
     TickType_t release = 0;
+    uint64_t due_us = t0_us;           /* t0 + k * T, 64-bit: no wrap */
     for (uint32_t k = 0;; k++) {
         uint64_t start = time_us_64();
         t->read();
         t->step();
-        if (!fault) t->write();
+        if (!fault) {
+            t->write();
+            if (fault) io_safe();      /* fault latched during the write (a core1 HardFault stops the monitor) */
+        }
         uint64_t end = time_us_64();
-        int32_t late = (int32_t)(start - (t0_us + (uint64_t)k * t->period_ms * 1000u));
+        int32_t late = (int32_t)(start - due_us);
+        due_us += (uint64_t)t->period_ms * 1000u;
         uint32_t ex = (uint32_t)(end - start);
         taskENTER_CRITICAL();
         if (ex > t->exec_max_us) t->exec_max_us = ex;
@@ -169,9 +179,9 @@ static void monitor_task(void *arg)
         if (armed && !hardfault) watchdog_update();
         uint64_t now = time_us_64() - t0_us;
         for (unsigned i = 0; i < N_TASKS; i++) {
-            /* release `runs` must be complete by t0 + (runs + 1) * T (+ 1 ms tick phase) */
-            uint64_t deadline = (uint64_t)(mt[i].runs + 1) * mt[i].period_ms * 1000u;
-            if (!fault && now > deadline + 1000u) fault_set("deadline (monitor)", mt[i].name);
+            /* release `runs` must be complete by t0 + (runs + 1) * T (+ 1 ms tick phase); wrap-safe */
+            if (!fault && io_deadline_missed(now, mt[i].runs, mt[i].period_ms * 1000u, 1000u))
+                fault_set("deadline (monitor)", mt[i].name);
             if (!fault && uxTaskGetStackHighWaterMark(mt[i].h) < STACK_LOW_WORDS) fault_set("stack low", mt[i].name);
         }
         if (fault) { io_safe(); led(40, 0, 0); }    /* again every 1 ms: wins over a write in flight */
