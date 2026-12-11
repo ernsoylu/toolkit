@@ -14,9 +14,12 @@ Not in the repository (installed separately, see README "PIL"):
 | Software | Version used | Licence |
 |----------|--------------|---------|
 | Raspberry Pi Pico SDK | 2.1.1 | BSD 3-Clause |
+| FreeRTOS kernel (Raspberry Pi fork, RP2040 SMP port; project manager firmware) | `raspberrypi/FreeRTOS-Kernel` 4f7299d | MIT |
+| picotool (built by the Pico SDK for the UF2 step) | 2.x | BSD 3-Clause |
 | xPack GNU Arm Embedded GCC (PlatformIO `toolchain-gccarmnoneeabi`) | 12.3.1 20230626 | GPL-3.0 with GCC Runtime Library Exception |
 | ESP8266_RTOS_SDK | v3.4 | Apache-2.0 (components carry their own notices) |
 | xtensa-lx106-elf GCC (crosstool-NG esp-2020r3) | 8.4.0 | GPL-3.0 with GCC Runtime Library Exception |
 
-The PIL applications link the SDK runtimes into the image flashed to the board. Generated
+The PIL applications and the project manager's firmware link the SDK runtimes (the firmware
+also FreeRTOS) into the image flashed to the board. Generated
 code and test models link no third-party code.

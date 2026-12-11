@@ -719,6 +719,12 @@ with assignments for `pico` and interfaces only for `esp8266` switches boards by
 
 ### Phase 8 - docs, release (end of M1, again at M2)
 
+M1 docs done 2026-12-11: README "Starting a project" (capability levels, prerequisites, the
+section 1 walkthrough, task / rate rules, firmware faults, diagnostics, licences), Layout and test
+tables, CHANGELOG, THIRD_PARTY_NOTICES (FreeRTOS kernel, picotool), generated project README
+(`TaskRate = Ts_<mod>`, output safe states and external pulls, licences), CLAUDE.md module
+convention. Tagged `v0.1.0` 2026-12-11 (open bench items listed in the CHANGELOG).
+
 1. README section "Starting a project" (capability levels, host prerequisites), CLAUDE.md
    conventions for `manager/` (incl. `TaskRate = Ts_<mod>` in modules), CHANGELOG entry;
    generated project README states the output safe states / external pulls and the licences

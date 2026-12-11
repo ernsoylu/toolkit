@@ -167,6 +167,8 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   definition is not snapshotted (`tk.register_generated`).
 - MATLAB `regexp` drops a group nested in an optional non-capturing group (`(?:\[(\d+)\])?`):
   make the optional group itself capturing.
+- Module convention (generated README, module annotation): every rate-dependent block in a module
+  uses `TaskRate = Ts_<mod>`; `tk.rates` names blocks at another rate, never fixes them.
 - Pins live only in `target/<t>/` (`tk.assignments` = pin rules, `tk.target_rp2040` fills
   `manager/templates/rp2040/` with `{{key}}`); wrapper port Descriptions carry no pin.
 - `toolkit build` puts `ProjectERT` into `<name>_gen.sldd` under the name `ProjectERT_SIL` in memory

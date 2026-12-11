@@ -28,7 +28,8 @@ contact the author. When passing the toolkit on, include `LICENSE.md` with its
 
 ```
 toolkit.prj                 Simulink project (open this first)
-buildfile.m                 buildtool tasks: check (default), pil, regenerate
+buildfile.m                 buildtool tasks: check (default), pil, firmware, regenerate
+manager/                    project manager: toolkit.m (commands), +tk/ (logic), templates/ (generated project files)
 .github/workflows/ci.yml    runs buildtool check on push
 examples/
   temp_control.slx          consumer example: RangeCheck + SignalQualifier + PI heater control (links toolkit.sldd only)
@@ -115,6 +116,62 @@ work/                       cache + generated code (git-ignored; work/pil_<targe
 
 Models link to dictionaries by file name. Link a model to `toolkit.sldd` (or a
 dictionary that references it) to use all types and constants.
+
+## Starting a project (project manager)
+
+`toolkit` (folder `manager/`) creates and maintains a project that uses the toolkit: a MATLAB
+project with the toolkit as a git submodule and referenced project, module models that hold your
+logic, board-independent I/O interfaces, a generated multitasking wrapper and FreeRTOS firmware for
+the RP2040. Design, decisions and phase results: `next_steps.md`.
+
+Linux only. Each command checks the tools of its own level, so model work and CI need no SDK:
+
+| Level | Needs | Commands |
+|-------|-------|----------|
+| Model | MATLAB R2025b with the products above, git | `new`, `module`, `io`, `connect`, `generate`, `build NoFirmware true` |
+| Firmware | + CMake, make, Pico SDK (`PICO_SDK_PATH`, default `~/pico/pico-sdk`), arm-none-eabi-gcc (`RP2040_GCC_BIN`), FreeRTOS kernel, Raspberry Pi fork with the RP2040 SMP port (`FREERTOS_KERNEL_PATH`, default `~/pico/FreeRTOS-Kernel`), picotool (`PICOTOOL_FETCH_FROM_GIT_PATH`, default `~/pico/picotool-cache`: built there on first use, which needs network once) | `build` |
+| Flash | + `udevadm`, `lsblk`, `udisksctl`, one RP2040 on USB | `flash` |
+
+```matlab
+% once: this repository on the MATLAB path (its manager/ folder), or the toolkit project open
+toolkit new ~/work/heater Board pico Tasks 'fast:0.01, slow:0.1'
+% in the new project (it opens by itself):
+toolkit io add temp_in AIN                      % interfaces: what the application needs
+toolkit io add heater_pwm PWMO Freq 1000 Safe 0
+toolkit module add temp_scale Task slow In 'temp_in:mUScal0p1_u16' Out 'temp:TempScal0p01_s16'
+toolkit module add heater_ctrl Task fast In 'temp:TempScal0p01_s16' Out 'heater_pwm:PctScal0p01_u16'
+toolkit connect auto      % proposes connections by matching names, saves them after confirmation
+toolkit generate          % wrapper + wiring table: simulate and test before any pin is chosen
+toolkit io list           % interfaces, their pins, the free pins that fit each one
+toolkit io assign temp_in GP26
+toolkit io assign heater_pwm GP15
+toolkit build             % checks, target code, firmware and its manifest in work/fw
+toolkit flash             % flashes the last build if it still matches the project, checks the build id
+```
+
+`help toolkit` lists every command and option. Values with spaces or commas need single quotes
+(MATLAB command syntax). Every command that changes the project is one transaction: after an
+error nothing has changed.
+
+- Boards: `pico`, `rp2040_zero`; `esp8266` holds interfaces, models and wrapper only (`build`
+  not implemented yet). Interface kinds with pins in v0.1: `DI`, `DO`, `AIN` (pin voltage in mV),
+  `PWMO` (duty in %). `PWMI`, `CNT`, `ENC`, `AOUT` can be declared and wired; their pins come later.
+- Tasks have harmonic periods in whole ms. A module runs in one task at the rate `Ts_<module>`
+  (generated): set `TaskRate = Ts_<module>` on every lib_signal / lib_timers block of a module
+  (they default to the literal 0.01); `generate` rejects a module that compiles at another rate.
+  Data between tasks goes through deterministic Rate Transitions: fast -> slow gets the value of
+  the same release, slow -> fast is one slow period late. MIL, SIL and the board give the same
+  sequences.
+- Firmware: FreeRTOS SMP, model tasks on core0 (fastest = highest priority, one epoch), a monitor
+  and USB diagnostics on core1. A missed deadline, low stack, a HardFault or a clock mismatch
+  latches a fault: every output goes to its `safe` value until reset; the hardware watchdog
+  (`watchdog_ms`) resets a hung core1. The project's `target/rp2040/README.md` lists each output's
+  init and safe state. Until the firmware starts, pins are not driven: an output that must stay
+  safe through reset needs an external pull resistor.
+- USB serial: `d` prints the fault state, reset cause and per task runs / execution time /
+  lateness / free stack; `v` prints the build id (also checked by `toolkit flash`).
+- The firmware links FreeRTOS (MIT) and the Pico SDK (BSD 3-Clause); the toolkit itself is
+  PolyForm Noncommercial (see Licence).
 
 ## Data types (`datatypes.sldd`)
 
@@ -735,6 +792,7 @@ in each harness copy of its configuration.
 openProject('toolkit.prj')
 buildtool                                                  % = buildtool check: 14 MIL/SIL cases + toolkit_checks_test
 buildtool pil                                              % the 6 PIL cases (TOOLKIT_PIL_TARGET = RP2040 / ESP8266)
+buildtool firmware                                         % project manager firmware build (SDK, compiler, FreeRTOS)
 buildtool regenerate                                       % rebuild all libraries and test models, in order
 results = runtests('tests/toolkit_test.mldatx')            % all 20 cases: MIL, SIL, PIL (board of pil_target on USB)
 results = run(testsuite('tests/toolkit_test.mldatx').selectIf( ...
@@ -761,6 +819,7 @@ their model before saving the new one).
 | `testConsumerExample` | `examples/temp_control` (links only `toolkit.sldd`, strict `ToolkitERT` by reference) equals its saved expected outputs in MIL and SIL |
 | `testTimerCoverage` | decision / condition / MC/DC of the 38 timer charts on the test input stays at or above the floor in `docs/requirements.md` |
 | `testIntegerCode` | generated code of the library test models (and the shared utilities it includes) has no floating type, libm call, `math.h`, 64-bit type or `asr_` helper; comments and strings are stripped first |
+| `toolkit_manager_test` (in `buildtool check`) | project manager: JSON, validation, pin rules, wiring, the C conversions of `io_map.c` (compiled on the host), manifest hash; scenarios in separate MATLAB processes on a fixture repo: `toolkit new`, modules / interfaces / connections with injected failures, wrapper sequences and Model Advisor, pins and target code. `toolkit_firmware_test` (`buildtool firmware`): firmware link and manifest; tag `RP2040`: flash and build id on a board |
 
 | Suite | Test case | Checks |
 |-------|-----------|--------|

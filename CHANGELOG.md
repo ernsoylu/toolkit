@@ -3,7 +3,13 @@
 Format: one section per release, newest first. Interface changes (types, constants, enums,
 block behaviour visible to a consumer) are marked **interface**.
 
-## Unreleased
+## v0.1.0 (2026-12-11)
+
+First release (milestone M1 of the project manager, `next_steps.md`). Open in this release (bench
+measurements, `next_steps.md` Phase 4): fault-to-safe-output delays measured on the pins, two AIN
+channels at known voltages under preemption, a TON in a 100 ms task against the board clock, a
+status-light build on the `rp2040_zero`.
+
 
 Fixes from the library and artefact gap report (`docs/Toolkit-Library-and-Artefact-Gap-Report.md`).
 
@@ -37,6 +43,16 @@ Fixes from the library and artefact gap report (`docs/Toolkit-Library-and-Artefa
   (overflow and saturation as errors), for use through a configuration reference.
 
 ### Added
+- Project manager `toolkit` (`manager/`, README "Starting a project"): `new` (project with the
+  toolkit as a pinned submodule and referenced project), `module`, `io` (interfaces, pin
+  assignments with the board's pin rules, free pins), `connect` / `disconnect` / `connect auto`,
+  `generate` (multitasking wrapper with deterministic Rate Transitions, module rate check, wiring
+  table, FreeRTOS + Pico SDK target sources), `build` (target code, firmware, manifest with an input
+  hash) and `flash` (refuses a stale build, checks the build id on the board). Boards `pico`,
+  `rp2040_zero` (`esp8266`: models and wrapper only); interface kinds with pins: DI, DO, AIN, PWMO.
+  Tests `toolkit_manager_test` (in `buildtool check`), `toolkit_firmware_test` (`buildtool firmware`).
+- `rp2040pil.paths`: `Sdk`, `FreeRTOS`, `PicotoolCache`; `flash_uf2.sh --find` lists every board, an
+  explicit port wins over a board already in the bootloader, a failed copy is an error.
 - lib_signal `SignalQualifier`: signal freshness (explicit new-sample input), last-valid hold,
   substitution and `SigQual` / age outputs; tests `SQ_a`, `SQ_b`, `SQ_v`, `testQualifierTimes`.
 - `examples/temp_control.slx`: consumer example (RangeCheck + SignalQualifier + PI heater) that links
