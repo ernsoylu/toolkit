@@ -13,6 +13,9 @@ block behaviour visible to a consumer) are marked **interface**.
 - Firmware diagnostics `i` (interface values, CNT / ENC totals) and `g` (raw pin levels).
 - `toolkit generate` names a module that has only ports and virtual blocks (Simulink cannot compile
   it) instead of the raw Simulink error.
+- `toolkit update [Ref] [Source] [NoFirmware]`: moves the toolkit submodule and builds the project
+  with the new toolkit in a fresh MATLAB; git rollback on failure (needs a committed project).
+  Test `testPhase6Scenario`.
 
 ## v0.1.0 (2026-12-11)
 

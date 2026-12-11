@@ -35,7 +35,7 @@ if ~isempty(o.Source), src = absolute(o.Source); end
 if s
     error('toolkit:unreachable', 'Cannot reach the toolkit source %s:\n%s', src, strtrim(out));
 end
-p.toolkit.ref = resolve_ref(o.Ref, out, src);
+p.toolkit.ref = tk.resolve_ref(o.Ref, out, src);
 
 % ---- create
 if ~existed, mkdir(root); end
@@ -123,24 +123,6 @@ for k = 1:numel(parts)
         error('toolkit:usage', 'Tasks: "%s" is not name:period (e.g. "fast:0.01, slow:0.1").', parts{k});
     end
     t{k} = struct('name', nv{1}, 'period', str2double(nv{2}));
-end
-end
-
-function ref = resolve_ref(ref, lsremote, src)
-% Default: the newest release tag vX.Y.Z (Q3; no fallback to a branch). An explicit Ref must be
-% a tag or branch of the source, or a commit SHA (checked at checkout).
-if isempty(ref)
-    tags = regexp(lsremote, 'refs/tags/(v\d+\.\d+\.\d+)$', 'tokens', 'lineanchors');
-    if isempty(tags)
-        error('toolkit:noReleaseTag', 'No release tag (vX.Y.Z) in %s: pass Ref <tag | branch | commit>.', src);
-    end
-    tags = unique(cellfun(@(c) c{1}, tags, 'UniformOutput', false));
-    v = cell2mat(cellfun(@(x) sscanf(x, 'v%d.%d.%d')', tags', 'UniformOutput', false));
-    [~, i] = sortrows(v, 'descend');
-    ref = tags{i(1)};
-elseif isempty(regexp(lsremote, ['refs/(tags|heads)/' regexptranslate('escape', ref) '$'], 'once', 'lineanchors')) ...
-        && isempty(regexp(ref, '^[0-9a-f]{7,40}$', 'once'))
-    error('toolkit:unknownRef', 'Ref "%s" is not a tag, branch or commit of %s.', ref, src);
 end
 end
 

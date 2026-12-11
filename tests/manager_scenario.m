@@ -18,6 +18,10 @@ function manager_scenario(phase)
 %   (target code, no model or dictionary changed). 'firmware' (SDK, compiler, kernel): full build
 %   with manifest; flash refuses a changed project and a build that failed at link. 'board': flash,
 %   the board answers with the build id, no fault after 5 s.
+%   manager_scenario('phase6'): toolkit update (next_steps.md Phase 6 checks) against a clone of
+%   the submodule with a revision B (tag v0.0.1) and a revision that breaks generate (tag broken):
+%   a dirty submodule / project is refused and left as it is; A -> B builds and every generated
+%   file names v0.0.1; the broken update leaves the project on B, unchanged, and still building.
 %   manager_scenario('bench'): Phase 5 on a wired RP2040 (GP15 -> GP3, GP6, GP7; GP13 -> GP4;
 %   GP14 -> GP5): a 2 kHz 25 % PWMO into a CNT and a PWMI, a DO quadrature pattern (400 steps
 %   forward, 200 back) into an ENC, the same PWMO into a PWMI limited to 100 Hz (blocks, then
@@ -28,6 +32,7 @@ switch phase
     case 'phase2', phase2(root);
     case 'phase3', phase3(root);
     case 'bench',  bench(root);
+    case 'phase6', phase6(root);
     otherwise,     phase4(root, phase);
 end
 fprintf('manager_scenario %s: OK\n', phase);
@@ -290,6 +295,81 @@ reject('toolkit:injected', 'build');
 setenv('TOOLKIT_FAIL_AT', '');
 assert(~isfile(man), 'a failed build leaves no manifest');
 reject('toolkit:noBuild', 'flash');
+end
+
+function phase6(root)
+id = {'-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid'};
+git = @(varargin) strtrim(tk.run([{'git'}, varargin]));
+sub = fullfile(root, 'toolkit');
+toolkit io add status_led DO
+toolkit module add blinker Task fast Out 'status_led:boolean'
+toolkit module add keeper Task slow Out 'keeper_out:boolean'
+toolkit connect auto Yes true
+toolkit io assign status_led GP25
+git('-C', root, 'add', '-A');
+git('-C', root, id{:}, 'commit', '-q', '-m', 'phase6 start');
+A = git('-C', sub, 'rev-parse', 'HEAD');
+
+% revisions B (v0.0.1) and broken in a clone of the submodule
+fx = [tempname '_toolkit'];
+cleanup = onCleanup(@() rmdir(fx, 's'));
+git('clone', '-q', sub, fx);
+git('-C', fx, id{:}, 'commit', '-q', '--allow-empty', '-m', 'B');
+git('-C', fx, 'tag', 'v0.0.1');
+B = git('-C', fx, 'rev-parse', 'HEAD');
+f = fullfile(fx, 'manager', '+tk', 'write_generated.m');
+tk.write_text(f, strrep(fileread(f), 'ver = tk.version();', ...
+    'error(''toolkit:broken'', ''broken revision''); ver = tk.version();'));
+git('-C', fx, id{:}, 'commit', '-q', '-a', '-m', 'broken');
+git('-C', fx, 'tag', 'broken');
+
+% refused, and left as it is
+stray = fullfile(sub, 'stray.txt');
+tk.write_text(stray, 'x');
+msg = reject('toolkit:dirty', 'update', 'Source', fx);
+assert(contains(msg, 'submodule') && isfile(stray), 'dirty submodule: %s', msg);
+delete(stray);
+tk.write_text(fullfile(root, 'README.md'), [fileread(fullfile(root, 'README.md')) 'x']);
+reject('toolkit:dirty', 'update', 'Source', fx);
+git('-C', root, 'checkout', '-q', 'README.md');
+assert(strcmp(git('-C', sub, 'rev-parse', 'HEAD'), A), 'refused update moved the submodule');
+
+% A -> B (default Ref: the newest release tag)
+toolkit('update', 'Source', fx, 'NoFirmware', 'true');
+p = tk.json_read(fullfile(root, 'project.json'));
+assert(strcmp(p.toolkit.ref, 'v0.0.1') && strcmp(p.toolkit.commit, B) && ...
+    strcmp(git('-C', sub, 'rev-parse', 'HEAD'), B), 'after update: %s %s', p.toolkit.ref, p.toolkit.commit);
+markers(root, 'v0.0.1', 'v0.0.0');
+assert(~isempty(git('-C', root, 'diff', '--cached', '--name-only')), 'update staged nothing');
+git('-C', root, id{:}, 'commit', '-q', '-m', 'toolkit v0.0.1');
+t = evalc('toolkit(''update'', ''Ref'', ''v0.0.1'', ''Source'', fx)');
+assert(contains(t, 'already uses'), 'same revision: %s', t);
+
+% a revision that breaks generate: back on B, nothing changed, still building
+msg = reject('toolkit:update', 'update', 'Ref', 'broken', 'Source', fx, 'NoFirmware', 'true');
+assert(contains(msg, 'broken revision') && contains(msg, 'back on v0.0.1'), 'broken update: %s', msg);
+assert(strcmp(git('-C', sub, 'rev-parse', 'HEAD'), B), 'submodule not back on B');
+assert(isempty(git('-C', root, 'status', '--porcelain')), 'project changed: %s', git('-C', root, 'status', '--porcelain'));
+markers(root, 'v0.0.1', 'v0.0.0');
+toolkit build NoFirmware true
+end
+
+function markers(root, want, gone)
+% every generated text file and both configurations name toolkit WANT, none GONE
+f = dir(fullfile(root, 'target', '**', '*'));
+f = f(~[f.isdir]);
+for k = 1:numel(f)
+    t = fileread(fullfile(f(k).folder, f(k).name));
+    assert(contains(t, ['(toolkit ' want ')']) && ~contains(t, ['toolkit ' gone]), '%s: marker', f(k).name);
+end
+p = tk.json_read(fullfile(root, 'project.json'));
+dd = Simulink.data.dictionary.open(fullfile(root, 'sldd', [p.name '_gen.sldd']));
+cs = getSection(dd, 'Configurations');
+for c = {'ProjectERT', 'ProjectERT_SIL'}
+    d = get_param(getValue(getEntry(cs, c{1})), 'Description');
+    assert(contains(d, ['(toolkit ' want ')']), '%s: %s', c{1}, d);
+end
+close(dd);
 end
 
 function bench(root)

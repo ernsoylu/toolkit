@@ -177,6 +177,12 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   CMake out of source in `work/fw/build`; picotool from `PICOTOOL_FETCH_FROM_GIT_PATH` (default
   `~/pico/picotool-cache`, one copy per host). The WS2812 status program is pre-assembled in
   `main.c` (no pioasm).
+- `toolkit update` (`tk.update`): after the submodule moves, MATLAB runs every *other* toolkit file
+  from disk (the new version, reloaded on its next call) while the executing file keeps its code,
+  subfunctions included. So `update.m` calls only builtins and its own subfunctions after the move
+  (own `sh` = `tk.run`); the new toolkit runs in a fresh `matlab -batch` (public `toolkit`
+  commands only). Rollback is git (`reset --hard`, `clean -fd`, submodule checkout): it needs a
+  committed project, and it also restores the project registration that `tk.txn` does not snapshot.
 - PIO counters (`CNT` / `ENC`, `templates/rp2040/counters.pio`, pre-assembled into `io_map.c`;
   `testPioPrograms` compares with `work/pioasm`): the programs push every loop pass, faster than
   the CPU pops, so never read "until the RX FIFO is empty" (hangs `io_init` before the watchdog is

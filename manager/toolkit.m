@@ -20,6 +20,9 @@ function toolkit(cmd, varargin)
 %       generate, target code, firmware (Pico SDK + FreeRTOS) and its manifest in work/fw.
 %   toolkit flash [Port /dev/ttyACM0] [Force true]
 %       Flash the last build if it still matches the project; check the board runs it.
+%   toolkit update [Ref v0.2.0] [Source <local clone>] [NoFirmware true]
+%       Move the toolkit submodule (default: newest release tag) and build the project with it in
+%       a fresh MATLAB; undone completely on failure. Needs a committed project.
 % Command and function syntax mean the same: toolkit new ~/work/heater Board pico
 % == toolkit("new", "~/work/heater", "Board", "pico").
 if nargin < 1, help toolkit; return; end
@@ -35,8 +38,9 @@ switch lower(char(cmd))
     case 'disconnect', tk.connect('disconnect', varargin{:});
     case 'build',    tk.build(varargin{:});
     case 'flash',    tk.flash(varargin{:});
+    case 'update',   tk.update(varargin{:});
     otherwise
-        error('toolkit:usage', 'Unknown command "%s" (known: new, generate, module, io, connect, disconnect, build, flash).', char(cmd));
+        error('toolkit:usage', 'Unknown command "%s" (known: new, generate, module, io, connect, disconnect, build, flash, update).', char(cmd));
 end
 end
 

@@ -621,6 +621,11 @@ function testPhase4Scenario(tc)
 manager_fixture('scenario', tc, 'phase4');
 end
 
+function testPhase6Scenario(tc)
+% toolkit update: refusals, A -> B, a broken revision rolled back (build NoFirmware)
+manager_fixture('scenario', tc, 'phase6');
+end
+
 function s = q(p)
 % a MATLAB char literal
 s = ['''' strrep(p, '''', '''''') ''''];

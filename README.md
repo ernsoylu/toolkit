@@ -178,6 +178,11 @@ error nothing has changed.
   (`watchdog_ms`) resets a hung core1. The project's `target/rp2040/README.md` lists each output's
   init and safe state. Until the firmware starts, pins are not driven: an output that must stay
   safe through reset needs an external pull resistor.
+- Toolkit version: the project pins one toolkit commit (`project.json` `toolkit`, the submodule).
+  `toolkit update [Ref v0.2.0]` (default: the newest release tag) needs a committed project; it
+  moves the submodule and builds the project with the new toolkit in a fresh MATLAB (firmware when
+  the SDK is there, `NoFirmware true` skips it). On success the changes are staged for you to
+  commit; on any failure git puts the project back as it was.
 - USB serial: `d` prints the fault state, reset cause and per task runs / execution time /
   lateness / free stack; `v` prints the build id (also checked by `toolkit flash`); `i` prints
   every assigned interface's value as the model last saw / wrote it (`CNT` / `ENC` also the sum

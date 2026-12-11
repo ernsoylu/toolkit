@@ -739,6 +739,32 @@ generated files carry B's marker; an update to a revision that breaks the build 
 project on A, A's marker in every generated file, and still building; a dirty submodule is
 refused and left as it is.
 
+Done 2026-12-11.
+
+Built: `toolkit update [Ref] [Source] [NoFirmware true]` (`tk.update`; `tk.resolve_ref` shared with
+`new`). Preconditions with the old toolkit (clean submodule and project, nothing unsaved), ref
+resolved and fetched into the submodule (tags, branches as `refs/remotes/tk_update/*`, or a SHA),
+`project.json` written, models / dictionaries / project closed; then checkout, the contents of
+`work/codegen*` / `work/cache*` cleared, and the check in a fresh `matlab -batch`:
+`toolkit build AllowUnwired true` (falls back to `NoFirmware true` without the Firmware level, and
+to "generated, target code not checked" for an incomplete project; the report says which). Success:
+`git add -A`, project reopened. Test: `testPhase6Scenario` (fixture clone with B = v0.0.1 and a
+revision whose generate errors).
+
+Findings:
+- Version handoff inside one MATLAB: once the submodule moved, other toolkit files are reloaded
+  from disk on their next call (the new version); the executing file keeps its code, subfunctions
+  included (checked). `update.m` therefore uses only builtins and its own subfunctions after the
+  move, and the new toolkit runs only in the fresh process.
+- Rollback with git instead of `tk.txn`: the clean-project precondition makes `reset --hard` +
+  `clean -fd` + the submodule checkout exact, and it also covers the project registration files
+  (`resources/project`) that the transaction does not snapshot.
+- The error of the failed check is printed on one marked line by the check script; the stack tail
+  of `matlab -batch` does not contain the message.
+
+Open: an update with the full firmware build was not run in a test (the scenario uses
+`NoFirmware true` so `buildtool check` stays SDK-free); the fallback path is covered.
+
 ### Phase 7 - ESP8266 placeholder
 
 Board `esp8266` (target ESP8266): `new`, `module add`, `io add`, `connect`, `generate` work at the
