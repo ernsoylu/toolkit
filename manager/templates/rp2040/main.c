@@ -34,6 +34,7 @@
 #define CORE0           (1u << 0)
 #define CORE1           (1u << 1)
 #define HARDFAULT_MAGIC 0x48464c54u
+#define ASSERT_MAGIC    0x41535254u
 
 typedef struct {
     const char *name;
@@ -61,8 +62,9 @@ static volatile int fault;             /* 0: none; latched until reset */
 static const char *fault_reason = "";
 static const char *fault_task = "";
 static uint64_t fault_at_us;
-static int boot_by_watchdog, last_hardfault;
-static volatile int hardfault;
+static int boot_by_watchdog;
+static char last_fatal[96];            /* " (after HardFault)", " (after assert <file>:<line>)" or "" */
+static volatile int fatal_err;         /* HardFault / assert: the monitor stops feeding the watchdog */
 
 /* ---- status light ---- */
 #ifdef STATUS_WS2812
@@ -112,20 +114,27 @@ static void fault_set(const char *reason, const char *task)
     if (first) io_safe();
 }
 
-/* HardFault on either core: outputs safe at once, the cause survives the watchdog reset; arms
- * the watchdog itself (a fault inside the boot grace would otherwise hang until power-off).
- * Latches `fault` without the lock (the faulting code may hold it): a core0 model task that is
- * still running then stops writing outputs, and the core1 monitor keeps them safe. */
-void isr_hardfault(void)
+/* HardFault or failed configASSERT on either core: outputs safe at once, the cause survives the
+ * watchdog reset (scratch 0..2; the SDK uses 4..7); arms the watchdog itself (a fault inside the
+ * boot grace would otherwise hang until power-off) and the monitor stops feeding it. Latches
+ * `fault` without the lock (the failing code may hold it): a model task still running on the
+ * other core then stops writing outputs and puts them back to safe after a write in flight. */
+static void fatal(const char *reason, uint32_t magic, const char *file, int line)
 {
-    hardfault = 1;
-    if (!fault) { fault_reason = "HardFault"; fault_task = "-"; fault_at_us = time_us_64() - t0_us; }
+    fatal_err = 1;
+    if (!fault) { fault_reason = reason; fault_task = "-"; fault_at_us = time_us_64() - t0_us; }
     fault = 1;
-    watchdog_hw->scratch[0] = HARDFAULT_MAGIC;
+    watchdog_hw->scratch[0] = magic;
+    watchdog_hw->scratch[1] = (uint32_t)line;
+    watchdog_hw->scratch[2] = (uint32_t)file;   /* a string in flash: valid in the next boot of this image */
     io_safe();
     watchdog_enable(WATCHDOG_MS, true);
     for (;;) {}
 }
+
+void isr_hardfault(void) { fatal("HardFault", HARDFAULT_MAGIC, "", 0); }
+
+void tk_assert_failed(const char *file, int line) { fatal("assert", ASSERT_MAGIC, file, line); }
 
 void vApplicationStackOverflowHook(TaskHandle_t t, char *name)
 {
@@ -176,7 +185,7 @@ static void monitor_task(void *arg)
         const char *pw = io_core1_tick();
         if (pw && !fault) fault_set("PWMI over limit", pw);
         if (!armed && time_us_64() - t0_us > BOOT_GRACE_US) { watchdog_enable(WATCHDOG_MS, true); armed = 1; }
-        if (armed && !hardfault) watchdog_update();
+        if (armed && !fatal_err) watchdog_update();
         uint64_t now = time_us_64() - t0_us;
         for (unsigned i = 0; i < N_TASKS; i++) {
             /* release `runs` must be complete by t0 + (runs + 1) * T (+ 1 ms tick phase); wrap-safe */
@@ -198,7 +207,7 @@ static void print_stats(void)
     taskEXIT_CRITICAL();
     printf("fault=%s task=%s at_us=%llu reset=%s%s t_us=%llu\n",
            fault ? fault_reason : "none", fault ? fault_task : "-", (unsigned long long)fault_at_us,
-           boot_by_watchdog ? "watchdog" : "power/flash", last_hardfault ? " (after HardFault)" : "",
+           boot_by_watchdog ? "watchdog" : "power/flash", last_fatal,
            (unsigned long long)(time_us_64() - t0_us));
     for (unsigned i = 0; i < N_TASKS; i++)
         printf("%s runs=%lu exec_max_us=%lu late_min_us=%ld late_max_us=%ld stack_free=%lu\n",
@@ -234,7 +243,12 @@ int main(void)
 {
     boot_by_watchdog = watchdog_enable_caused_reboot();
     watchdog_hw->scratch[4] = 0;
-    last_hardfault = boot_by_watchdog && watchdog_hw->scratch[0] == HARDFAULT_MAGIC;
+    if (boot_by_watchdog && watchdog_hw->scratch[0] == HARDFAULT_MAGIC)
+        snprintf(last_fatal, sizeof last_fatal, " (after HardFault)");
+    else if (boot_by_watchdog && watchdog_hw->scratch[0] == ASSERT_MAGIC &&
+             watchdog_hw->scratch[2] - XIP_BASE < PICO_FLASH_SIZE_BYTES)   /* file: a string in this image */
+        snprintf(last_fatal, sizeof last_fatal, " (after assert %s:%lu)",
+                 (const char *)watchdog_hw->scratch[2], (unsigned long)watchdog_hw->scratch[1]);
     watchdog_hw->scratch[0] = 0;       /* else a bootloader (watchdog) reboot after flashing looks like ours */
     led_init();
     led(0, 0, 40);                     /* blue until t0 */

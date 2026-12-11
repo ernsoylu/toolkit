@@ -175,8 +175,8 @@ error nothing has changed.
   the same release, slow -> fast is one slow period late. MIL, SIL and the board give the same
   sequences.
 - Firmware: FreeRTOS SMP, model tasks on core0 (fastest = highest priority, one epoch), a monitor
-  and USB diagnostics on core1. A missed deadline, low stack, a HardFault or a clock mismatch
-  latches a fault: every output goes to its `safe` value until reset; the hardware watchdog
+  and USB diagnostics on core1. A missed deadline, low stack, a HardFault, a failed FreeRTOS
+  `configASSERT` (always on, also in Release builds) or a clock mismatch latches a fault: every output goes to its `safe` value until reset; the hardware watchdog
   (`watchdog_ms`) resets a hung core1. The project's `target/rp2040/README.md` lists each output's
   init and safe state. Until the firmware starts, pins are not driven: an output that must stay
   safe through reset needs an external pull resistor.

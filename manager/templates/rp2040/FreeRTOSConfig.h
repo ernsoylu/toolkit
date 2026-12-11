@@ -56,8 +56,12 @@
 #define configSUPPORT_PICO_SYNC_INTEROP         1
 #define configSUPPORT_PICO_TIME_INTEROP         1
 
-#include <assert.h>
-#define configASSERT( x )                       assert( x )
+/* always on (assert() is compiled out: the SDK builds Release = NDEBUG); main.c: outputs safe,
+ * cause kept for 'd' after the watchdog reset */
+#ifndef __ASSEMBLER__
+void tk_assert_failed(const char *file, int line);
+#endif
+#define configASSERT( x )                       do { if (!(x)) tk_assert_failed(__FILE__, __LINE__); } while (0)
 
 #define INCLUDE_vTaskPrioritySet                1
 #define INCLUDE_uxTaskPriorityGet               1
