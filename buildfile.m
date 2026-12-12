@@ -1,6 +1,7 @@
 function plan = buildfile
 %BUILDFILE Build tasks of the toolkit project (run with buildtool from the project root).
 %   buildtool              % = buildtool check: host suite (MIL/SIL) + toolkit_checks, no board
+%   buildtool ci           % the unlicensed subset of check (GitHub-hosted CI: no Coder / Coverage)
 %   buildtool pil          % the 5 PIL cases on the board selected by TOOLKIT_PIL_TARGET
 %   buildtool firmware     % project manager firmware build (Pico SDK + FreeRTOS, no board)
 %   buildtool regenerate   % rebuild every library and test model (builder order matters)
@@ -15,6 +16,21 @@ function checkTask(~)
 open_project("None");
 s = testsuite('tests/toolkit_test.mldatx'); s = s(~contains({s.Name}, 'PIL'));
 run_suite([s, testsuite('tests/toolkit_checks_test.m'), testsuite('tests/toolkit_manager_test.m')], "host");
+end
+
+function ciTask(~)
+% GitHub-hosted CI (.github/workflows/ci.yml): the part of `check` that runs without Simulink /
+% Embedded Coder, Simulink Coverage, a licence for child MATLAB processes or pioasm, i.e. the MIL
+% cases, the model checks and the manager's in-process tests. The rest (SIL, code checks,
+% coverage, scenarios) needs a licensed machine: buildtool check.
+open_project("None");
+s = [testsuite('tests/toolkit_test.mldatx'), testsuite('tests/toolkit_checks_test.m'), ...
+     testsuite('tests/toolkit_manager_test.m')];
+n = string({s.Name});
+licensed = contains(n, ["SIL" "PIL"]) | endsWith(n, ["Scenario" "/testIntegerCode" ...
+    "/testConsumerExample" "/testTimerCoverage" "/testPioPrograms"]);
+fprintf('ci: %d tests, %d left to buildtool check (licensed products)\n', sum(~licensed), sum(licensed));
+run_suite(s(~licensed), "ci");
 end
 
 function pilTask(~)
@@ -42,6 +58,7 @@ b = ["script/build_lib_logic.m" "script/build_lib_timers.m" "script/build_lib_bi
      "tests/build_types_test.m" "tests/build_lib_test.m" "tests/build_timers_test.m" ...
      "tests/build_bits_test.m" "tests/build_math_test.m" "tests/build_signal_test.m" ...
      "examples/build_temp_control.m"];
+before = deleted_files();                         % the user's own deletions: never restored
 for k = 1:numel(b)
     fprintf('** %s\n', b(k));
     try
@@ -49,10 +66,18 @@ for k = 1:numel(b)
         evalin('base', 'clear');                  % no enum values left in the workspace
     catch me
         % builders delete their model before saving the new one: git holds the last good copy
-        system('git ls-files --deleted -z | xargs -0 -r git checkout --');
+        lost = setdiff(deleted_files(), before);
+        for f = lost(:)', system(sprintf('git checkout -- "%s"', f)); end
         rethrow(me);
     end
 end
+end
+
+function f = deleted_files()
+% tracked files missing from the working tree (string column, empty when none)
+[~, o] = system('git ls-files --deleted');
+f = splitlines(strip(string(o)));
+f = f(f ~= "");
 end
 
 function open_project(tgt)

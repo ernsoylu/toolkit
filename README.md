@@ -28,9 +28,9 @@ contact the author. When passing the toolkit on, include `LICENSE.md` with its
 
 ```
 toolkit.prj                 Simulink project (open this first)
-buildfile.m                 buildtool tasks: check (default), pil, firmware, regenerate
+buildfile.m                 buildtool tasks: check (default), ci, pil, firmware, regenerate
 manager/                    project manager: toolkit.m (commands), +tk/ (logic), templates/ (generated project files)
-.github/workflows/ci.yml    runs buildtool check on push
+.github/workflows/ci.yml    runs buildtool ci on push
 examples/
   temp_control.slx          consumer example: RangeCheck + SignalQualifier + PI heater control (links toolkit.sldd only)
   build_temp_control.m      regenerates temp_control + its trace and expected outputs (temp_control_io.mat)
@@ -175,8 +175,8 @@ error nothing has changed.
   the same release, slow -> fast is one slow period late. MIL, SIL and the board give the same
   sequences.
 - Firmware: FreeRTOS SMP, model tasks on core0 (fastest = highest priority, one epoch), a monitor
-  and USB diagnostics on core1. A missed deadline, low stack, a HardFault or a clock mismatch
-  latches a fault: every output goes to its `safe` value until reset; the hardware watchdog
+  and USB diagnostics on core1. A missed deadline, low stack, a HardFault, a failed FreeRTOS
+  `configASSERT` (always on, also in Release builds) or a clock mismatch latches a fault: every output goes to its `safe` value until reset; the hardware watchdog
   (`watchdog_ms`) resets a hung core1. The project's `target/rp2040/README.md` lists each output's
   init and safe state. Until the firmware starts, pins are not driven: an output that must stay
   safe through reset needs an external pull resistor.
@@ -752,7 +752,7 @@ match the step; the others inherit their sample time. All blocks work element-wi
 | `LinearScale` | u -> y | `y = (u - Offset) * Gain`, rounded half away from zero, saturated to Ty (e.g. ADC counts -> physical value) | T, Ty, Gain (Ty per T), Offset (units of T) |
 | `RangeCheck` | u -> y, fault | `fault = u < Lo OR u > Hi`, `y = fault ? Subst : u` | Lo, Hi, Subst |
 | `GradientCheck` | u -> fault | `fault = \|u - u(k-1)\| > MaxRate*TaskRate`, never in the first step | MaxRate [unit/s], TaskRate |
-| `PI` | e, R -> y | `y = sat(Kp*e + I)`, `I = sat(I + Ki*TaskRate*e)` in [YMin, YMax] (anti-windup by clamping), R: I = 0 | T, Ty, Kp, Ki [1/s], TaskRate, YMin, YMax |
+| `PI` | e, R -> y | `y = sat(Kp*e + I)`, `I = sat(I + Ki*TaskRate*e)` in [YMin, YMax], held while `Kp*e + I` is beyond a limit and e pushes into it (anti-windup by conditional integration), R: I = 0 | T, Ty, Kp, Ki [1/s], TaskRate, YMin, YMax |
 | `LimitedIntegrator` | u, R -> y | `y = sat(y + K*TaskRate*u, Lo, Hi)`, R: y = IC | T, Ty, K [1/s], TaskRate, Lo, Hi, IC |
 | `SignalQualifier` | u, fresh, ok -> y, q, age | good = fresh AND ok: y = u, `VALID`, age 0; else age + 1: `NOT_AVAILABLE` (y = Subst) before the first good sample, `VALID` (last good value) while age <= Timeout, `SUBSTITUTED` (last good value held) while age <= Timeout + Hold, then `INVALID` (y = Subst); recovers on the next good sample | T, Timeout [s], Hold [s], Subst, TaskRate |
 
@@ -811,6 +811,7 @@ in each harness copy of its configuration.
 ```matlab
 openProject('toolkit.prj')
 buildtool                                                  % = buildtool check: 14 MIL/SIL cases + toolkit_checks_test
+buildtool ci                                               % the unlicensed subset of check (what GitHub CI runs)
 buildtool pil                                              % the 6 PIL cases (TOOLKIT_PIL_TARGET = RP2040 / ESP8266)
 buildtool firmware                                         % project manager firmware build (SDK, compiler, FreeRTOS)
 buildtool regenerate                                       % rebuild all libraries and test models, in order
@@ -822,7 +823,11 @@ results = runtests('tests/toolkit_checks_test.m')          % masks, enums, confi
 ```
 
 `buildtool` writes JUnit results to `work/results` and fails on any failed or incomplete test;
-`.github/workflows/ci.yml` runs `buildtool check` on every push (`TOOLKIT_PIL_TARGET=None`).
+`.github/workflows/ci.yml` runs `buildtool ci` on every push (`TOOLKIT_PIL_TARGET=None`): the
+MIL cases, the model checks and the manager's in-process tests. The public-repository licence of
+the MathWorks actions has no code generation, no Simulink Coverage and no licence for the child
+MATLAB processes of the manager scenarios, so SIL, code checks, coverage and scenarios run only in
+`buildtool check` on a licensed machine: run it before every push.
 `regenerate` restores the last committed models with git if a builder fails (builders delete
 their model before saving the new one).
 
@@ -945,7 +950,7 @@ launcher passes the port it comes back on to the host connection. `RP2040_PIL_PO
 
 ### PIL on an ESP8266
 
-The same five PIL cases run on an ESP8266 (Xtensa lx106 at 160 MHz, no FPU, no hardware divide;
+The same six PIL cases run on an ESP8266 (Xtensa lx106 at 160 MHz, no FPU, no hardware divide;
 NodeMCU / ESP-12 board with a CH340, CP210x or FTDI USB-serial bridge), with ESP8266_RTOS_SDK
 v3.4 (the ESP-IDF style SDK of the ESP8266). `pil/esp8266` is the custom PIL target.
 

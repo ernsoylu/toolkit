@@ -345,6 +345,33 @@ tc.verifyEqual(got([3 8 13]), top, '100 % = top: always high');
 tc.verifyEqual(got(18), 33000, '4095 counts = vref');
 end
 
+function testDeadlineMath(tc)
+% monitor deadline check of main.c (io_deadline_missed), compiled and run on the host: the
+% 32-bit `runs` counter wraps after 49.7 days at 1 ms; the wrap must never look like a miss
+d = tempname;
+mkdir(d);
+cleanup = onCleanup(@() rmdir(d, 's'));
+tk.template('rp2040/io_math.h', fullfile(d, 'io_math.h'), struct('header', 'test'));
+W = 2^32;
+% now_us, completed releases (exact, before the mod 2^32), period_us, slack_us
+c = [0 0 1000 1000; 1000 0 1000 1000; 2000 0 1000 1000; 2001 0 1000 1000; 2001 1 1000 1000
+     (W+3)*1000+500 W+3 1000 1000              % wrapped, on time (old check: a fault)
+     W*1000+500 W-1 1000 1000                  % runs = 0xFFFFFFFF, on time (old check: a fault)
+     W*1000+2000 W-1 1000 1000; W*1000+2001 W-1 1000 1000   % last on-time instant, first late one
+     (W+5)*1000+1001 W+3 1000 1000             % wrapped, two releases late
+     (W+3)*10000+11000 W+3 10000 1000; (W+3)*10000+11001 W+3 10000 1000];
+want = c(:, 1) > (c(:, 2) + 1) .* c(:, 3) + c(:, 4);                    % exact below 2^53
+rows = strjoin(compose('{%.0full, %.0full, %.0full, %.0full}', [c(:, 1) mod(c(:, 2), W) c(:, 3:4)]), ', ');
+tk.write_text(fullfile(d, 't.c'), sprintf(['#include <stdio.h>\n#include "io_math.h"\n' ...
+    'static const unsigned long long C[][4] = {%s};\nint main(void) {\n' ...
+    '  for (unsigned i = 0; i < sizeof C / sizeof C[0]; i++)\n' ...
+    '    printf("%%d ", (int)io_deadline_missed(C[i][0], (uint32_t)C[i][1], (uint32_t)C[i][2], (uint32_t)C[i][3]));\n' ...
+    '  return 0;\n}\n'], rows));
+tk.run({'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-o', fullfile(d, 't'), fullfile(d, 't.c')});
+got = logical(str2num(tk.run({fullfile(d, 't')}))); %#ok<ST2NM>
+tc.verifyEqual(got, want');
+end
+
 function testInputMath(tc)
 % CNT / ENC deltas and the PWMI state machine of io_math.h, compiled and run on the host
 d = tempname;
@@ -530,6 +557,12 @@ tc.verifyFalse(isfile(fullfile(r, 'target', 'rp2040', 'added.c')));
 tc.verifyFalse(isfolder(fullfile(r, 'wrapper')));
 tc.verifyFalse(isfolder(fullfile(r, 'work', 'txn')));
 tk.txn(r, {'project.json'}, @() tk.write_text(fullfile(r, 'project.json'), 'committed'));
+tc.verifyEqual(fileread(fullfile(r, 'project.json')), 'committed');
+% a snapshot left by a crash is the only copy of the old state: refused, kept, nothing run
+mkdir(fullfile(r, 'work', 'txn'));
+tk.write_text(fullfile(r, 'work', 'txn', 'project.json'), 'before crash');
+tc.verifyError(@() tk.txn(r, {'project.json'}, @() tk.write_text(fullfile(r, 'project.json'), 'x')), 'toolkit:txnPending');
+tc.verifyEqual(fileread(fullfile(r, 'work', 'txn', 'project.json')), 'before crash');
 tc.verifyEqual(fileread(fullfile(r, 'project.json')), 'committed');
 end
 

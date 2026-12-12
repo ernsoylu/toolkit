@@ -1,8 +1,10 @@
 name: host tests
-# buildtool check: 14 MIL/SIL cases + tests/toolkit_checks_test.m, TOOLKIT_PIL_TARGET=None (no board).
+# buildtool ci: the unlicensed subset of `buildtool check` (MIL cases, model checks, manager
+# in-process tests), TOOLKIT_PIL_TARGET=None (no board). The public-repository licence of the
+# MathWorks actions covers no code generation (SIL, code checks), no Simulink Coverage and no
+# child `matlab -batch` (manager scenarios): those run with `buildtool check` on a licensed machine.
+# Coder products stay installed: the ERT configuration sets load with them.
 # Fails on a failed or incomplete test; JUnit results in work/results are kept as an artifact.
-# Public repository: the MathWorks actions license these products; a private one needs
-# a batch licensing token (MLM_LICENSE_TOKEN secret).
 on:
   push:
   pull_request:
@@ -22,7 +24,7 @@ jobs:
             Embedded_Coder Simulink_Test
       - uses: matlab-actions/run-build@v2
         with:
-          tasks: check
+          tasks: ci
       - uses: actions/upload-artifact@v4
         if: always()
         with:

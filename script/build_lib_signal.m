@@ -177,8 +177,9 @@ nl(b,'fault_and/1','fault/1','fault');
 note(b, 'u (type T)', get_param(b,'Description'), 'fault (boolean)');
 
 % ---- PI (MATLAB Function, integrator kept exact as A = sum of e * KIN, I = A / KID)
-b = mk(L, 'PI', [X(1) 300], ['PI controller with anti-windup by clamping: y = sat(P + I, YMin, YMax), ' ...
-    'P = Kp * e, I(k) = sat(I(k-1) + Ki * TaskRate * e, YMin, YMax); R: I = 0. Gains in units of Ty per unit of T ' ...
+b = mk(L, 'PI', [X(1) 300], ['PI controller with anti-windup by conditional integration: y = sat(P + I, YMin, YMax), ' ...
+    'P = Kp * e, I(k) = sat(I(k-1) + Ki * TaskRate * e, YMin, YMax), except I(k) = I(k-1) while P + I(k) is beyond ' ...
+    'YMax with e > 0 or below YMin with e < 0 (no windup into the limit); R: I = 0. Gains in units of Ty per unit of T ' ...
     '(Ki per second). Exact integrator: A = sum of e * KIN on stored integers, I = A / KID rounded (no lost small ' ...
     'increments). Kp, Ki*TaskRate as n/d (mask error if not within 1e-4). int32 / uint32, no 64-bit.'], ...
     [T; Ty; {'Kp','edit','Proportional gain Kp','1',[]}; {'Ki','edit','Integral gain Ki [1/s]','1',[]}; TR; ...
@@ -555,10 +556,12 @@ function s = pi_code()
 s = strjoin([{
 'function [y, A] = pi_core(e, R, A_prev, KPN, KPD, KIN, KID, YMIN, YMAX, AMIN, AMAX)'
 '%#codegen'
-'% Overview        : PI controller, integrator clamped to the output range (anti-windup);'
+'% Overview        : PI controller, anti-windup by conditional integration (integrator'
+'%                   holds while the output is beyond a limit and e pushes further into it);'
 '%                   element-wise (R scalar or one per element).'
 '% Processing      : P = round(e * KPN / KPD); A = A_prev + e * KIN limited to [AMIN, AMAX]'
-'%                   (= [YMIN, YMAX] * KID), A = 0 while R; I = round(A / KID);'
+'%                   (= [YMIN, YMAX] * KID), A = A_prev if P + round(A / KID) > YMAX with'
+'%                   e > 0 or < YMIN with e < 0, A = 0 while R; I = round(A / KID);'
 '%                   y = P + I limited to [YMIN, YMAX]. |e| <= 2^16, KPN <= 2^13, KIN <= 2^12,'
 '%                   |A| <= 2^30: no int32 overflow.'
 '% Arguments       : e   - control error, stored integer(s) as int32'
@@ -569,6 +572,7 @@ s = strjoin([{
 '% Return value    : y   - controller output, stored integer(s) as int32, size of e'
 '%                   A   - integrator state, int32, size of e'
 '% Change history  : 2026-12-04 first version (lib_signal); element-wise'
+'%                   2026-12-11 anti-windup by conditional integration'
 'y = e;'
 'A = zeros(size(e), ''int32'');'
 'ne = uint32(numel(e));'
@@ -588,6 +592,11 @@ s = strjoin([{
 '            a = AMIN;'
 '        elseif a > AMAX'
 '            a = AMAX;'
+'        end'
+'        q = round_div(a, KID);'
+'        v = p + q;'
+'        if (v > YMAX && ei > int32(0)) || (v < YMIN && ei < int32(0))'
+'            a = A_prev(i);'
 '        end'
 '    end'
 '    q = round_div(a, KID);'

@@ -21,6 +21,8 @@ switch kind
         chk(isscalar(p.Tau) && p.Tau >= 0, blk, 'Tau must be a scalar >= 0.');
         n = round(p.Tau / ts) + 1;                                % a = Ts / (Tau + Ts) = 1/N
         chk(n <= 16384, blk, sprintf('Tau / TaskRate must be <= 16383 (is %g).', p.Tau / ts));
+        chk(abs((n - 1) * ts - p.Tau) <= 0.05 * p.Tau, blk, sprintf(['Tau / TaskRate = %g rounds to %d ' ...
+            '(time constant %g s, more than 5 %% off): choose Tau near a multiple of TaskRate.'], p.Tau / ts, n - 1, (n - 1) * ts));
         c.N = int32(n); c.XIC = int32(n * si(p.IC, t, 'IC', blk));
         settype(blk, {'u', 'y_type'}, t.name);
     case 'MovingAverage'
@@ -37,7 +39,9 @@ switch kind
     case 'GradientCheck'
         t = typ(p.T, blk); ts = rate(p.TaskRate, blk);
         chk(isscalar(p.MaxRate) && p.MaxRate >= 0, blk, 'MaxRate must be a scalar >= 0.');
-        c.MAXD = int32(round(p.MaxRate * ts / t.s));
+        d = round(p.MaxRate * ts / t.s);                          % 0 only for MaxRate = 0 (any change is a fault)
+        chk(d >= 1 || p.MaxRate == 0, blk, 'MaxRate * TaskRate is below one step of T: every change would be a fault.');
+        c.MAXD = int32(min(d, t.hi - t.lo));                      % larger never trips: keep it in int32
         settype(blk, {'u'}, t.name);
     case 'Lookup1D'
         t = typ(p.T, blk); ty = typ(p.Ty, blk);

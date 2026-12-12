@@ -59,7 +59,9 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   `build_timers_test.m` + `timer_oracle.m`) with an independent MATLAB oracle, rerun it.
 - Sum blocks (addition and subtraction) always `IconShape = 'rectangular'` (square), never round.
 - Logical Operator: `AllPortsSameDT = 'on'`; Relational Operator: `InputSameDT = 'on'` (inputs of the
-  same type; `script/mab_attributes.m` sets both in the lib_logic / lib_signal builders).
+  same type; `script/mab_attributes.m` sets both in the lib_logic / lib_signal builders; other
+  builders set them per block). `testLibraryAttributes` (toolkit_checks_test) checks these rules,
+  square Sum, Switch criteria and, in lib_logic / lib_signal, saturation and `Simplest`.
 - Data Type Conversion and every block with a type conversion (Sum, Product, MinMax, Abs, Switch ...):
   `SaturateOnIntegerOverflow = 'on'` (lib_logic / lib_signal, via `mab_attributes`). Not in lib_math /
   lib_bits / lib_can, which rely on wrap-around (phase, CRC, bit packing); MATLAB Function blocks stay
@@ -160,6 +162,8 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   open: toolkit:projectOpen; scenarios close the project and `addpath` the submodule's `manager`).
 - Mutating commands go through `tk.save` (validate, refuse unsaved project dictionaries, one
   `tk.txn`, then project registration). Failure injection: `TOOLKIT_FAIL_AT=<step>` (`tk.fail_point`).
+  A `work/txn` left by a crash is the only copy of the old state: `tk.txn` refuses
+  (`toolkit:txnPending`) until it is restored or deleted by hand, never removes it itself.
 - Fast iteration on scenarios: keep one project made by `toolkit new`, `cp -a` it per run, rsync
   `manager/` and `tests/manager_scenario.m` into the copy's `toolkit/`, run
   `manager_scenario('phase2')` / `('phase3')` there in `matlab -batch` (the copy is self-contained:
@@ -188,7 +192,8 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   `testPioPrograms` compares with `work/pioasm`): the programs push every loop pass, faster than
   the CPU pops, so never read "until the RX FIFO is empty" (hangs `io_init` before the watchdog is
   armed: board off USB, needs BOOTSEL); pop the FIFO level + 1. CNT logic (edge modes from the
-  parity of X), ENC deltas and the PWMI state machine are plain C in `io_math.h` (host tests).
+  parity of X), ENC deltas, the PWMI state machine and the monitor's deadline check (`io_deadline_missed`,
+  wrap-safe: `runs` is mod 2^32) are plain C in `io_math.h` (host tests).
 - Firmware scenarios: `tests/toolkit_firmware_test.m` (class-based for the `Firmware` / `RP2040`
   tags; `buildtool firmware`), not in `buildtool check`. Shared base project: `manager_fixture`.
 - Helpers inside a MATLAB function: subfunctions, not nested functions (a nested helper's `c` / `k`

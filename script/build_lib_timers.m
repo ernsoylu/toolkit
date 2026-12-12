@@ -62,7 +62,7 @@ for i = 1:numel(B)
         add_block('simulink/Discrete/Unit Delay',[b '/prev'],'Position',[110 y-5 150 y+25], ...
             'InitialCondition','0','SampleTime','-1','AttributesFormatString',sprintf('IC = %%<InitialCondition>\nTs = %%<SampleTime>'));
         add_block('simulink/Logic and Bit Operations/Relational Operator',[b '/unchanged'], ...
-            'Operator','==','Position',[200 y-20 225 y+20]);
+            'Operator','==','InputSameDT','on','Position',[200 y-20 225 y+20]);
         nl(b,'IN/1','unchanged/1','IN');
         q = pp([b '/prev'],'Inport',1); add_line(b, [80 yi; 80 q(2); q]);   % branch after the IN label
         nl(b,'prev/1','unchanged/2','IN_prev');

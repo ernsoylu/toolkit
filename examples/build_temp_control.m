@@ -98,7 +98,12 @@ for k = 1:n
     if ~seen, y = subst; q = 3; elseif age <= to, y = held; q = 1; elseif age <= toh, y = held; q = 2; else, y = subst; q = 0; end
     usable = q == 1 || q == 2;
     e = sp(k) - y;
-    if ~usable, A = 0; else, A = min(max(A + e, 0), 10000 * 200); end
+    if ~usable
+        A = 0;
+    else                                                          % conditional integration (anti-windup)
+        An = min(max(A + e, 0), 10000 * 200); v = e * 5 + rnd(An, 200);
+        if ~((v > 10000 && e > 0) || (v < 0 && e < 0)), A = An; end
+    end
     u = min(max(e * 5 + rnd(A, 200), 0), 10000);
     ex.heater(k) = usable * u; ex.temp_q(k) = q; ex.temp_used(k) = y;
 end

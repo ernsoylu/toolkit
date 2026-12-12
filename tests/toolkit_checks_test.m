@@ -1,6 +1,7 @@
 function tests = toolkit_checks_test
 %TOOLKIT_CHECKS_TEST Checks that are not signal baselines (runtests('tests/toolkit_checks_test.m')):
 %   - masks reject invalid configurations with a specific error identifier
+%   - library block attributes (square Sum, same input types, saturation, rounding)
 %   - the DataTypes model has one output per dictionary enum; enums match sldd/enums_manifest.csv
 %   - overflow / saturation diagnostics of every test model and its harnesses, strict ToolkitERT
 %   - project membership = git-tracked files, project integrity checks
@@ -32,6 +33,13 @@ end
 function testQualifierTimes(tc)   % Timeout must be > 0; Timeout + Hold must fit the uint16 age
 expect_mask_error(tc, 'lib_signal/SignalQualifier', {'T','NumScal0p01_s16','Timeout','0'}, 'lib_signal:param', 'Timeout must be');
 expect_mask_error(tc, 'lib_signal/SignalQualifier', {'T','NumScal0p01_s16','Timeout','600','Hold','60'}, 'lib_signal:param', '65534');
+end
+
+function testSignalTimeQuantisation(tc)
+% PT1: Tau = 1.5 TaskRate rounds to 2 steps (33 % off); GradientCheck: 0.5 / s at 0.01 s is
+% 0.005 LSB per step, rounds to 0 (every change a fault). MaxRate = 0 stays allowed.
+expect_mask_error(tc, 'lib_signal/LowPassPT1', {'T','IntScal_u16','Tau','0.015'}, 'lib_signal:param', 'more than 5 %');
+expect_mask_error(tc, 'lib_signal/GradientCheck', {'T','IntScal_u16','MaxRate','0.5'}, 'lib_signal:param', 'below one step');
 end
 
 function testSignalGainUnrepresentable(tc)   % Ki*TaskRate = 3.3e-6: below 1/16384, no n/d within 1e-4
@@ -69,6 +77,31 @@ for k = 1:numel(names)
 end
 tc.verifyEqual(sortrows(rows), sortrows(m), ...
     'enums.sldd differs from sldd/enums_manifest.csv (exported C interface): version the change in both.');
+end
+
+% ------------------------------------------------------------------ library block attributes
+function testLibraryAttributes(tc)
+% CLAUDE.md block rules, all libraries: square Sum, same input types on Logical / Relational
+% Operator, Switch on a boolean (u2 ~= 0). lib_logic / lib_signal only (the others rely on
+% wrap-around): saturate on integer overflow, rounding Simplest.
+o = {'LookUnderMasks','all','FollowLinks','on'};
+rule = {'Sum','IconShape','rectangular'; 'Logic','AllPortsSameDT','on'; ...
+        'RelationalOperator','InputSameDT','on'; 'Switch','Criteria','u2 ~= 0'};
+for L = ["lib_logic" "lib_signal" "lib_math" "lib_bits" "lib_can" "lib_timers"]
+    load_system(L);
+    for k = 1:size(rule, 1)
+        b = find_system(L, o{:}, 'BlockType', rule{k,1});
+        tc.verifyEmpty(b(~strcmp(get_param(b, rule{k,2}), rule{k,3})), sprintf('%s ~= %s', rule{k,2}, rule{k,3}));
+    end
+    if ismember(L, ["lib_logic" "lib_signal"])
+        b = find_system(L, o{:}, 'Type', 'block');
+        b = b(~strcmp(get_param(b, 'BlockType'), 'SubSystem'));
+        for p = ["SaturateOnIntegerOverflow" "on"; "RndMeth" "Simplest"]'
+            h = b(cellfun(@(x) isfield(get_param(x, 'ObjectParameters'), p(1)), b));
+            tc.verifyEmpty(h(~strcmp(get_param(h, p(1)), p(2))), p(1) + " ~= " + p(2));
+        end
+    end
+end
 end
 
 % ------------------------------------------------------------------ configurations
