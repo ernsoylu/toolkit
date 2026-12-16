@@ -2,7 +2,7 @@ function refuse_unsaved(root, p)
 %REFUSE_UNSAVED A transaction discards unsaved edits of the project's dictionaries on failure
 %   (tk.txn closes them all) and overwrites the wrapper: refuse while any is loaded with unsaved
 %   changes.
-% ponytail: no `Discard true` override yet (next_steps.md "Transactions" step 2); add it when a
+% ponytail: no `Discard true` override yet (docs/manager_design.md "Transactions" step 2); add it when a
 % user needs to throw such changes away from the command line.
 open = Simulink.data.dictionary.getOpenDictionaryPaths();
 for f = open(startsWith(open, [root filesep]))'

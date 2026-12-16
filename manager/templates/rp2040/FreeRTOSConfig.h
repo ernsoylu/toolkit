@@ -1,5 +1,5 @@
 /* {{header}}
- * FreeRTOS SMP on the RP2040 (next_steps.md section 4 "OS"): static allocation only, 1 kHz
+ * FreeRTOS SMP on the RP2040 (docs/manager_design.md section 4 "OS"): static allocation only, 1 kHz
  * tick, stack overflow check 2; priorities: diag 1, model tasks 2.. (slowest .. fastest),
  * monitor = timer task = highest. */
 #ifndef FREERTOS_CONFIG_H

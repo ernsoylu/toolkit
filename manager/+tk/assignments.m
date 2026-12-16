@@ -1,5 +1,5 @@
 function [a, fit] = assignments(p, board)
-%ASSIGNMENTS Pin assignments of one board, checked against its pin rules (next_steps.md section 6)
+%ASSIGNMENTS Pin assignments of one board, checked against its pin rules (docs/manager_design.md section 6)
 %   and completed with defaults; errors (toolkit:invalid) name the field.
 %   a:   struct array, one per assigned interface: name, kind, pin, pull, invert, swap, vref_mv,
 %        adc (channel or []), pwm (tk.pwm + slice, chan; [] if not PWMO), pio ([block sm] of a

@@ -1,5 +1,5 @@
 function host()
-%HOST Preconditions of the Model level (next_steps.md "Host"): Linux, MATLAB R2025b or newer with
+%HOST Preconditions of the Model level (docs/manager_design.md "Host"): Linux, MATLAB R2025b or newer with
 %   the CI product set, git. Each command checks its own level only.
 if ~isunix || ismac
     error('toolkit:host', 'The toolkit manager runs on Linux only (v1).');

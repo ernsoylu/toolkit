@@ -1,5 +1,5 @@
 function txn(root, paths, fn)
-%TXN Run fn() as one transaction over PATHS (files or folders, relative to ROOT), next_steps.md
+%TXN Run fn() as one transaction over PATHS (files or folders, relative to ROOT), docs/manager_design.md
 %   section 4 "Transactions": snapshot them into work/txn first; on any error close the models
 %   loaded from them and the project's dictionaries without saving, delete the files fn created under them,
 %   restore the snapshot and rethrow the error.

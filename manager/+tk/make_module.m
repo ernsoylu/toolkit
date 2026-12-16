@@ -1,5 +1,5 @@
 function make_module(root, p, mod, ins, outs)
-%MAKE_MODULE Create modules/<mod>/<mod>.slx once (next_steps.md Phase 2): dictionary <name>.sldd,
+%MAKE_MODULE Create modules/<mod>/<mod>.slx once (docs/manager_design.md Phase 2): dictionary <name>.sldd,
 %   ConfigSetRef ProjectERT_SIL, typed inports at Ts_<mod> on the left, typed outports on the
 %   right; each output k driven by a Data Type Conversion of input k (same kind of type) or by a
 %   Constant with the port's initial value; unused inputs terminated; Description and the MAB

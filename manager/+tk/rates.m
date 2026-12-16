@@ -1,5 +1,5 @@
 function steps = rates(root, p)
-%RATES Compiled-rate checks (next_steps.md section 4 "Module rate", "Wrapper"): every module must
+%RATES Compiled-rate checks (docs/manager_design.md section 4 "Module rate", "Wrapper"): every module must
 %   compile to the single discrete rate of its task, else the top-level blocks at another rate
 %   are named; then steps(k) = index i of the wrapper's step<i> function for task k (NaN for a
 %   task without modules), from the wrapper's compiled rates (fastest first).

@@ -1,5 +1,5 @@
 function validate(p, newNames, ports)
-%VALIDATE Edit-level checks of a project (struct as tk.json_read returns it), next_steps.md
+%VALIDATE Edit-level checks of a project (struct as tk.json_read returns it), docs/manager_design.md
 %   section 3 "Validation levels". Errors (toolkit:invalid) name the field.
 %   newNames: names being created now (cellstr), or true when all are (toolkit new); a new name
 %             must not exist on the MATLAB path.

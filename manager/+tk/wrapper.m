@@ -1,5 +1,5 @@
 function changed = wrapper(root, p, ports, w)
-%WRAPPER Write wrapper/<name>_wrapper.slx (next_steps.md section 4 "Wrapper", Phase 3): a
+%WRAPPER Write wrapper/<name>_wrapper.slx (docs/manager_design.md section 4 "Wrapper", Phase 3): a
 %   rate-based multitasking model with one root port per interface port (inports at their owner
 %   task's rate), one Model block per module, a deterministic Rate Transition on every cross-task
 %   edge, initial-value Constants / Terminators on open ends, root ports ExportedGlobal.

@@ -1,5 +1,5 @@
 function b = boards(name)
-%BOARDS Board table (next_steps.md section 6). boards() = all, boards(name) = one or empty.
+%BOARDS Board table (docs/manager_design.md section 6). boards() = all, boards(name) = one or empty.
 %   gpio:       pins an interface may use        out_only: of those, output kinds only (LED)
 %   adc:        ADC pins (channel = pin - 26)    pads:     solder pads on the back (io list note)
 %   ws2812:     pin of the firmware's status light ([] = none)

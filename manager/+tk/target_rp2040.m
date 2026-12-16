@@ -1,6 +1,6 @@
 function target_rp2040(root, p, w, hdr)
 %TARGET_RP2040 Write target/rp2040/ from project.json and the wiring (tk.wiring): CMakeLists.txt,
-%   FreeRTOSConfig.h, main.c, io_map.c / io_map.h, io_math.h, README.md (next_steps.md Phases 4, 5).
+%   FreeRTOSConfig.h, main.c, io_map.c / io_map.h, io_math.h, README.md (docs/manager_design.md Phases 4, 5).
 %   Only assigned interfaces of the active board get pin code (build refuses unassigned ones).
 %   Task k (fastest first) calls <name>_wrapper_step<k-1> (<name>_wrapper_step with one task).
 d = fullfile(root, 'target', 'rp2040');

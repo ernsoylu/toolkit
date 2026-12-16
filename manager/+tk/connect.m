@@ -1,7 +1,7 @@
 function connect(sub, varargin)
 %CONNECT toolkit connect <producer> <consumer> | toolkit disconnect <producer> <consumer>
 %        toolkit connect auto [Yes true]
-%   Endpoints: io.<interface> or <module>.<port> (next_steps.md section 3 "Connections").
+%   Endpoints: io.<interface> or <module>.<port> (docs/manager_design.md section 3 "Connections").
 %   auto proposes the unambiguous name matches for consumers without a producer, prints them and
 %   saves them after confirmation (or with Yes true); nothing is wired by name unless saved.
 [proj, root, p] = tk.ctx();

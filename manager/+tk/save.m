@@ -1,5 +1,5 @@
 function save(proj, root, p, newNames, extraPaths, extraFn, registerFn)
-%SAVE Apply a changed project as one transaction (next_steps.md "Transactions"): validate p,
+%SAVE Apply a changed project as one transaction (docs/manager_design.md "Transactions"): validate p,
 %   refuse unsaved project files, snapshot, write project.json, run extraFn (e.g. create a module
 %   model), regenerate; restore everything on any error. registerFn (project files / path) runs
 %   only after success: the project definition is not part of the snapshot.
