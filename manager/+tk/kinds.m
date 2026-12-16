@@ -1,5 +1,5 @@
 function k = kinds(name)
-%KINDS Interface kinds (next_steps.md section 3). kinds() = all, kinds(name) = one or empty.
+%KINDS Interface kinds (docs/manager_design.md section 3). kinds() = all, kinds(name) = one or empty.
 %   dir:   'in' (an input interface: a producer of connections) or 'out'
 %   ports: root ports, {suffix, type}; the port name is <interface><suffix>
 %   set:   settings on the interface: {key, class, default ([] = required), min, max}

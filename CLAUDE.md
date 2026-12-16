@@ -149,7 +149,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - `libpico_pil.a` is linked with `--whole-archive` (boot stage 2 is not referenced by symbol)
   and `-Wl,-L work/pil_rp2040` (the SDK linker script includes `pico_flash_region.ld` from there).
 
-## Project manager (`manager/`, plan in `next_steps.md`)
+## Project manager (`manager/`, design in `docs/manager_design.md`, open work in `next_steps.md`)
 
 - `toolkit` (dispatcher) + `manager/+tk/` (logic) + `manager/templates/`; `manager` is on the
   project path. External commands only through `tk.run({prog, args...})` (quotes every argument;

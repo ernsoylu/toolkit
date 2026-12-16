@@ -1,5 +1,5 @@
 function [h, lst] = input_hash(root, p, tools)
-%INPUT_HASH Hash over everything the firmware depends on (next_steps.md section 4 "Build
+%INPUT_HASH Hash over everything the firmware depends on (docs/manager_design.md section 4 "Build
 %   manifest"): project.json, sldd/*.sldd, every file under modules/<mod>/ of the project's
 %   modules, the generated wrapper and target sources, and the tool identities in TOOLS (a struct
 %   of text: toolkit commit + dirty flag, SDK and kernel commits, compiler, MATLAB version).

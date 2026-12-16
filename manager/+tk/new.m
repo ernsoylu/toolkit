@@ -1,6 +1,6 @@
 function new(varargin)
 %NEW toolkit new <folder> [Name n] [Board pico] [Tasks 'fast:0.01, slow:0.1'] [Ref r] [Source s]
-%   [Url u] [Commit true]: next_steps.md Phase 1. Everything is checked before the first write;
+%   [Url u] [Commit true]: docs/manager_design.md Phase 1. Everything is checked before the first write;
 %   a failure after that deletes what was created (the folder was missing or empty).
 o = struct('Name', '', 'Board', 'pico', 'Tasks', 'fast:0.01', 'Ref', '', 'Source', '', ...
            'Url', 'https://github.com/ernsoylu/toolkit.git', 'Commit', false);

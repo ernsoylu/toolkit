@@ -1,5 +1,5 @@
 function flash(varargin)
-%FLASH toolkit flash [Port /dev/ttyACM0] [Force true] (next_steps.md section 4 "Flash")
+%FLASH toolkit flash [Port /dev/ttyACM0] [Force true] (docs/manager_design.md section 4 "Flash")
 %   Refuses without a manifest or when the project changed since the last build (input hash;
 %   Force true flashes the old image anyway). Exactly one RP2040 must be connected unless Port
 %   (else RP2040_PIL_PORT) names it. After flashing, asks the firmware for its build id ('v').

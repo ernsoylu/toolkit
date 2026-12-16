@@ -1,5 +1,5 @@
 function toolkit(cmd, varargin)
-%TOOLKIT Project manager: create and maintain projects that use the toolkit (next_steps.md).
+%TOOLKIT Project manager: create and maintain projects that use the toolkit (docs/manager_design.md).
 %   toolkit new <folder> [Name n] [Board pico] [Tasks 'fast:0.01, slow:0.1'] [Ref v0.1.0]
 %               [Source <local clone>] [Url <git url>] [Commit true]
 %       New MATLAB project in an empty or missing folder: git repo, toolkit as a submodule

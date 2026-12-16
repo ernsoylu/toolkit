@@ -1,5 +1,5 @@
 function v = init_value(type, dims)
-%INIT_VALUE Initial value of a port as a block parameter text (next_steps.md "Initial values"):
+%INIT_VALUE Initial value of a port as a block parameter text (docs/manager_design.md "Initial values"):
 %   false / 0 of the port's own type, the enum's default member for 'Enum: X', repeated for a
 %   vector port. Never a bare 0 for an enum (it may have no zero member).
 n = str2double(dims);

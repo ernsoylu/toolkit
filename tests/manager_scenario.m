@@ -7,22 +7,22 @@ function manager_scenario(phase)
 %   step first with a failure injected after every write step (state must be unchanged), then
 %   for real; module update / simulation / code build; user dictionary entry kept by generate;
 %   edit-level rejections.
-%   manager_scenario('phase3'): wrapper generation (next_steps.md Phase 3 checks): counter modules
+%   manager_scenario('phase3'): wrapper generation (docs/manager_design.md Phase 3 checks): counter modules
 %   in two tasks give the S1 transfer sequences through the Rate Transitions, open enum (no zero
 %   member) / vector inputs get their initial values, generate twice leaves every file unchanged,
 %   module models and the user dictionary are never written, Model Advisor layout checks pass;
 %   rejected: a renamed port, a module at a foreign rate, a missing model, C symbol clashes, dims.
 %   manager_scenario('phase4' | 'firmware' | 'board'): the section 1 example with pins
-%   (next_steps.md Phase 4 checks): build refuses unassigned interfaces, io list shows free pins,
+%   (docs/manager_design.md Phase 4 checks): build refuses unassigned interfaces, io list shows free pins,
 %   assigning a pin changes only project.json and target/, pin rule rejections, build NoFirmware
 %   (target code, no model or dictionary changed). 'firmware' (SDK, compiler, kernel): full build
 %   with manifest; flash refuses a changed project and a build that failed at link. 'board': flash,
 %   the board answers with the build id, no fault after 5 s.
-%   manager_scenario('phase6'): toolkit update (next_steps.md Phase 6 checks) against a clone of
+%   manager_scenario('phase6'): toolkit update (docs/manager_design.md Phase 6 checks) against a clone of
 %   the submodule with a revision B (tag v0.0.1) and a revision that breaks generate (tag broken):
 %   a dirty submodule / project is refused and left as it is; A -> B builds and every generated
 %   file names v0.0.1; the broken update leaves the project on B, unchanged, and still building.
-%   manager_scenario('phase7'): the ESP8266 placeholder (next_steps.md Phase 7 checks), with the
+%   manager_scenario('phase7'): the ESP8266 placeholder (docs/manager_design.md Phase 7 checks), with the
 %   RP2040 tools hidden: switching board pico -> esp8266 by editing project.json keeps the pico pins,
 %   generate gives the ESP8266 ProjectERT; io assign / build / flash raise toolkit:notImplemented;
 %   back on pico the target code builds; toolkit new Board esp8266 (closes this project, last).

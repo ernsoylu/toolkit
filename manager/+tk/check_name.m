@@ -1,5 +1,5 @@
 function check_name(name, field, isNew)
-%CHECK_NAME Rules for global names (project, tasks, modules, interfaces), next_steps.md section 3
+%CHECK_NAME Rules for global names (project, tasks, modules, interfaces), docs/manager_design.md section 3
 %   "Names": a valid MATLAB identifier (so no MATLAB keyword), no C keyword, no MAB-flagged name,
 %   not the reserved endpoint prefix `io`; a new name must not exist on the MATLAB path.
 if isstring(name) && isscalar(name), name = char(name); end

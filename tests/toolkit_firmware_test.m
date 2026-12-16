@@ -1,5 +1,5 @@
 classdef (TestTags = {'Firmware'}) toolkit_firmware_test < matlab.unittest.TestCase
-    %TOOLKIT_FIRMWARE_TEST Project manager firmware scenarios (next_steps.md Phase 4), not part of
+    %TOOLKIT_FIRMWARE_TEST Project manager firmware scenarios (docs/manager_design.md Phase 4), not part of
     %   `buildtool check`: they need the Firmware level (Pico SDK, arm-none-eabi-gcc, FreeRTOS
     %   kernel; `buildtool firmware`), the board case also one RP2040 on USB (tag RP2040):
     %   runtests('tests/toolkit_firmware_test.m', 'Tag', 'RP2040'); the bench case a wired one

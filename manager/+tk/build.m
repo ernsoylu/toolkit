@@ -1,5 +1,5 @@
 function build(varargin)
-%BUILD toolkit build [NoFirmware true] [AllowUnwired true] (next_steps.md Phase 4)
+%BUILD toolkit build [NoFirmware true] [AllowUnwired true] (docs/manager_design.md Phase 4)
 %   Firmware-level preconditions -> delete the manifest -> generate -> build-level validation ->
 %   target code of the wrapper (ProjectERT) -> packNGo into work/codegen_src -> CMake + make in
 %   work/fw/build -> work/fw/<name>.uf2 + <name>.manifest.json (written last, only on success).

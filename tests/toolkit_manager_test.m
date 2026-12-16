@@ -1,5 +1,5 @@
 function tests = toolkit_manager_test
-%TOOLKIT_MANAGER_TEST Project manager (manager/, next_steps.md): runtests('tests/toolkit_manager_test.m')
+%TOOLKIT_MANAGER_TEST Project manager (manager/, docs/manager_design.md): runtests('tests/toolkit_manager_test.m')
 %   - pure logic in this process, no Simulink: JSON round trip, validation, names, argument
 %     parser, shell quoting, transaction rollback
 %   - toolkit new: rejections (all before the first write) in this process; the full scenario in
@@ -179,7 +179,7 @@ tc.verifyError(@() tk.wiring(q, ports), 'toolkit:invalid');
 end
 
 function [p, ports] = heater_project()
-% the example of next_steps.md sections 1 and 3, with synthetic module ports
+% the example of docs/manager_design.md sections 1 and 3, with synthetic module ports
 p = add_task(good_project(), 'slow', 0.1);
 p.modules = {struct('name', 'temp_scale', 'task', 'slow'), struct('name', 'heater_ctrl', 'task', 'fast')};
 p.interfaces = {struct('name', 'temp_in', 'kind', 'AIN'), ...

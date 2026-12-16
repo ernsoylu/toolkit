@@ -1,5 +1,5 @@
 function [tools, loc] = fw_tools(root)
-%FW_TOOLS Preconditions of the Firmware level (next_steps.md "Host") and the tool identities the
+%FW_TOOLS Preconditions of the Firmware level (docs/manager_design.md "Host") and the tool identities the
 %   build manifest hashes. Errors (toolkit:missingTool) name every missing tool at once.
 %   tools: struct of text (tk.input_hash): toolkit, sdk, freertos, gcc, matlab
 %   loc:   rp2040pil.paths() (Sdk, FreeRTOS, GccBin, PicotoolCache, Flash)

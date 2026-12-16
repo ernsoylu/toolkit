@@ -122,7 +122,7 @@ dictionary that references it) to use all types and constants.
 `toolkit` (folder `manager/`) creates and maintains a project that uses the toolkit: a MATLAB
 project with the toolkit as a git submodule and referenced project, module models that hold your
 logic, board-independent I/O interfaces, a generated multitasking wrapper and FreeRTOS firmware for
-the RP2040. Design, decisions and phase results: `next_steps.md`.
+the RP2040. Design, decisions and phase results: `docs/manager_design.md`.
 
 Linux only. Each command checks the tools of its own level, so model work and CI need no SDK:
 

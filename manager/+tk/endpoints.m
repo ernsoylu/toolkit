@@ -2,7 +2,7 @@ function e = endpoints(p, ports)
 %ENDPOINTS Every connection endpoint of the project: name (io.<port> or <mod>.<port>), role
 %   (producer / consumer), type, dims, owner (module, '' for io) and task (module's, '' for io).
 %   An input interface is a producer, an output interface a consumer; a module outport is a
-%   producer, an inport a consumer (next_steps.md section 3 "Connections").
+%   producer, an inport a consumer (docs/manager_design.md section 3 "Connections").
 e = struct('name', {}, 'role', {}, 'type', {}, 'dims', {}, 'owner', {}, 'task', {});
 for k = 1:numel(p.interfaces)
     i = p.interfaces{k};
