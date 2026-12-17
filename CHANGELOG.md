@@ -34,6 +34,8 @@ block behaviour visible to a consumer) are marked **interface**.
   inputs of the same type (no code change: the inputs already were); the block rules are
   checked by `testLibraryAttributes`.
 - `.gitignore` covers all of `work/` (derived); README: six PIL cases on the ESP8266.
+- `setup_rp2040_pil` failed on a clean checkout (no `work/pil_rp2040` yet): cmake ran with MATLAB's
+  `libstdc++` (`GLIBCXX_3.4.32 not found`); now without `LD_LIBRARY_PATH`, as the ESP8266 setup.
 
 ## v0.2.0 (2026-12-11)
 

@@ -17,11 +17,11 @@ assert(isfile(fullfile(gccBin, 'arm-none-eabi-gcc')), 'arm-none-eabi-gcc not fou
 
 stamp = pil_stamp(sdk, fullfile(gccBin, 'arm-none-eabi-gcc'), here); sf = fullfile(B.Build, 'pil_stamp.txt');
 if ~isfile(fullfile(B.Build, 'rtio_echo.elf')) || ~isfile(sf) || ~strcmp(strtrim(fileread(sf)), stamp) || any(strcmp(varargin, 'rebuild'))
-    cmd = sprintf(['cmake -S "%s" -B "%s" -G "Unix Makefiles" -DPICO_SDK_PATH="%s" ' ...
+    cmd = sprintf(['unset LD_LIBRARY_PATH; cmake -S "%s" -B "%s" -G "Unix Makefiles" -DPICO_SDK_PATH="%s" ' ...
         '-DPICO_TOOLCHAIN_PATH="%s" -DPICO_BOARD=pico -DPICO_DEFAULT_BOOT_STAGE2=boot2_generic_03h ' ...
         '-DMATLAB_RTIOSTREAM_INCLUDE="%s" && make -C "%s" -j8'], here, B.Build, sdk, fileparts(gccBin), ...
         fullfile(matlabroot, 'toolbox', 'coder', 'rtiostream', 'src'), B.Build);
-    [st, out] = system(cmd); assert(st == 0, 'Pico SDK build failed:\n%s', out);
+    [st, out] = system(cmd); assert(st == 0, 'Pico SDK build failed:\n%s', out);   % unset: MATLAB's libstdc++ breaks cmake
     writelines(stamp, sf);                                           % SDK / compiler / sources of this build
 end
 
