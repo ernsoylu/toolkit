@@ -1,0 +1,71 @@
+%% SYSTLC: Toolkit firmware (Embedded Coder) TMF: ert_default_tmf MAKE: make_rtw \
+%%    EXTMODE: ext_comm
+%%
+%% Embedded Coder (ert.tlc) plus a "Toolkit" tab in Model Settings > Code Generation, showing the
+%% project's board and watchdog from project.json (written by toolkit generate). Apply runs the
+%% toolkit commands (tk.stf_apply): the dialog keeps no state of its own. Code generation is
+%% ert.tlc's (R2025b body), inside EXISTS(::CompiledModel): the build also reads this file outside
+%% code generation, and the unguarded body fails there ("Dot indexing is not supported", tlc_c).
+%% Same code as ert.tlc; referenced models' code goes to slprj/toolkit_ert. New options: set them in
+%% tk.write_generated from project.json, never in the dialog alone.
+%%
+%selectfile NULL_FILE
+
+%assign CodeFormat = "Embedded-C"
+%assign TargetType = "RT"
+%assign Language   = "C"
+%assign PreCodeGenExecCompliant = 1
+
+%if EXISTS(::CompiledModel)
+  %if !EXISTS(AutoBuildProcedure)
+    %assign AutoBuildProcedure = !GenerateSampleERTMain
+  %endif
+  %assign SuppressSetEventsForThisBaseRateFcn = (TargetOS == "VxWorksExample")
+  %if !EXISTS(InlineSetEventsForThisBaseRateFcn)
+    %assign InlineSetEventsForThisBaseRateFcn = TLC_TRUE
+  %endif
+  %if !EXISTS(SuppressMultiTaskScheduler)
+    %assign SuppressMultiTaskScheduler = TLC_TRUE
+  %endif
+  %assign TargetRegistMutexOp   = 1
+  %assign TargetRegistSynchroOp = 1
+  %include "codegenentry.tlc"
+%endif
+
+/%
+  BEGIN_RTW_OPTIONS
+
+  rtwoptions(1).prompt       = 'Toolkit';
+  rtwoptions(1).type         = 'Category';
+  rtwoptions(1).enable       = 'on';
+  rtwoptions(1).default      = 2;
+  rtwoptions(1).popupstrings = '';
+  rtwoptions(1).tlcvariable  = '';
+  rtwoptions(1).tooltip      = '';
+  rtwoptions(1).callback     = '';
+  rtwoptions(1).makevariable = '';
+
+  rtwoptions(2).prompt       = 'Board';
+  rtwoptions(2).type         = 'Edit';
+  rtwoptions(2).default      = 'none';
+  rtwoptions(2).tlcvariable  = 'TkBoard';
+  rtwoptions(2).tooltip      = sprintf(['Board of the toolkit project (project.json). Apply runs\n' ...
+    'toolkit board set <board>: pins that fit are kept, the others reported.']);
+  rtwoptions(2).modelReferenceParameterCheck = 'off';
+
+  rtwoptions(3).prompt       = 'Watchdog (ms)';
+  rtwoptions(3).type         = 'Edit';
+  rtwoptions(3).default      = '500';
+  rtwoptions(3).tlcvariable  = 'TkWatchdogMs';
+  rtwoptions(3).tooltip      = sprintf(['Hardware watchdog timeout of the firmware (project.json watchdog_ms).\n' ...
+    'Apply runs toolkit set watchdog_ms <ms>.']);
+  rtwoptions(3).modelReferenceParameterCheck = 'off';
+
+  rtwgensettings.DerivedFrom       = 'ert.tlc';
+  rtwgensettings.Version           = '1';
+  rtwgensettings.SelectCallback    = 'tk.stf_select(hDlg, hSrc)';
+  rtwgensettings.PostApplyCallback = 'tk.stf_apply(hDlg, hSrc)';
+  rtwgensettings.BuildDirSuffix    = '_ert_rtw';
+
+  END_RTW_OPTIONS
+ %/

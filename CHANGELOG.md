@@ -3,6 +3,21 @@
 Format: one section per release, newest first. Interface changes (types, constants, enums,
 block behaviour visible to a consumer) are marked **interface**.
 
+## Unreleased
+
+### Added
+- Project manager: `toolkit set watchdog_ms <ms>` (the hardware watchdog timeout; before, only a
+  hand edit of `project.json` changed it).
+- Model Settings > Code Generation > Toolkit: `ProjectERT_SIL` and `ProjectERT` use the system
+  target file `toolkit_ert.tlc` (ert.tlc plus a "Toolkit" tab with the board and the watchdog,
+  written by `generate` from `project.json`). Apply runs `toolkit board set` / `toolkit set
+  watchdog_ms`; a refused value changes nothing. Generated code is the same as with ert.tlc;
+  referenced models' code moves from `slprj/ert` to `slprj/toolkit_ert`.
+
+### Fixed
+- `toolkit board set` back to a board on which every interface already has its pin (e.g. rp2040 ->
+  pico) failed with "Index exceeds array bounds".
+
 ## v0.4.0 (2026-12-17)
 
 ### Added

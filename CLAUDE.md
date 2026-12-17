@@ -174,6 +174,12 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   make the optional group itself capturing.
 - Module convention (generated README, module annotation): every rate-dependent block in a module
   uses `TaskRate = Ts_<mod>`; `tk.rates` names blocks at another rate, never fixes them.
+- `ProjectERT_SIL` / `ProjectERT` use `manager/toolkit_ert.tlc` (Model Settings > Code Generation >
+  Toolkit). Switching a config set's system target file resets ~13 code options (signed shifts,
+  parentheses, `UtilityFuncGeneration` ...): always go through `tk.stf` (`testToolkitStf`). The
+  STF body must stay inside `%if EXISTS(::CompiledModel)` (unguarded, `tlc_c` fails with "Dot indexing
+  is not supported"). A Toolkit tab value is shown only: `generate` writes it from `project.json`,
+  Apply (`tk.stf_apply`) runs the toolkit command; the dialog's own edit is discarded.
 - Pins live only in `target/<t>/` (`tk.assignments` = pin rules, `tk.target_rp2040` fills
   `manager/templates/rp2040/` with `{{key}}`); wrapper port Descriptions carry no pin.
 - Boards are data: `manager/chips/<chip>.json` + `manager/boards/<board>.json` (+ the open project's

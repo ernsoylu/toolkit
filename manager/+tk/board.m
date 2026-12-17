@@ -60,7 +60,7 @@ if ~isfield(p.assign, old), return; end
 src = p.assign.(old);
 have = {};
 if isfield(p.assign, new), have = fieldnames(p.assign.(new)); end
-for n = setdiff(fieldnames(src), have, 'stable')'
+for n = reshape(setdiff(fieldnames(src), have, 'stable'), 1, [])   % 1 x 0 when all are set: no pass
     if ~strcmp(b.target, 'rp2040')
         lost(end+1, :) = {n{1}, sprintf('%s target: pins not implemented yet', upper(b.target))}; %#ok<AGROW>
         continue

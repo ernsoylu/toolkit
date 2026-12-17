@@ -19,6 +19,9 @@ function toolkit(cmd, varargin)
 %   toolkit board set <name>  |  toolkit board new <name> From <board>
 %       Switch boards (pins that fit are carried over, the others reported) / make a project board
 %       target/boards/<name>.json for a custom PCB.
+%   toolkit set watchdog_ms <ms>
+%       Hardware watchdog timeout of the firmware. Board and watchdog are also in Model Settings >
+%       Code Generation > Toolkit (Apply runs these commands).
 %   toolkit build [NoFirmware true] [AllowUnwired true]
 %       generate, target code, firmware (Pico SDK + FreeRTOS) and its manifest in work/fw.
 %   toolkit flash [Port /dev/ttyACM0] [Force true]
@@ -40,11 +43,12 @@ switch lower(char(cmd))
         else, tk.connect('connect', varargin{:}); end
     case 'disconnect', tk.connect('disconnect', varargin{:});
     case 'board',    need(varargin); tk.board(varargin{:});
+    case 'set',      tk.setting(varargin{:});
     case 'build',    tk.build(varargin{:});
     case 'flash',    tk.flash(varargin{:});
     case 'update',   tk.update(varargin{:});
     otherwise
-        error('toolkit:usage', 'Unknown command "%s" (known: new, generate, module, io, connect, disconnect, board, build, flash, update).', char(cmd));
+        error('toolkit:usage', 'Unknown command "%s" (known: new, generate, module, io, connect, disconnect, board, set, build, flash, update).', char(cmd));
 end
 end
 

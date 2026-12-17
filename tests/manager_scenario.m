@@ -28,8 +28,9 @@ function manager_scenario(phase)
 %   cannot carry, generate gives the ESP8266 ProjectERT; io assign / build / flash raise
 %   toolkit:notImplemented (the same on hw394, target esp32); back on pico the target code builds;
 %   a project board (board new mypcb From rp2040) is checked like a shipped one, gets an on-board
-%   LED by editing its file, and is the Hardware board of ProjectERT; toolkit new Board esp8266
-%   (closes this project, last).
+%   LED by editing its file, and is the Hardware board of ProjectERT; toolkit set watchdog_ms and
+%   the Toolkit tab of Model Settings (Apply simulated: a refused board leaves every file as it
+%   was); toolkit new Board esp8266 (closes this project, last).
 %   manager_scenario('bench'): Phase 5 on a wired RP2040 (GP15 -> GP3, GP6, GP7; GP13 -> GP4;
 %   GP14 -> GP5): a 2 kHz 25 % PWMO into a CNT and a PWMI, a DO quadrature pattern (400 steps
 %   forward, 200 back) into an ENC, the same PWMO into a PWMI limited to 100 Hz (blocks, then
@@ -415,6 +416,30 @@ toolkit build NoFirmware true AllowUnwired true
 msg = reject('toolkit:missingTool', 'build');
 assert(contains(msg, 'no_rp2040_tools'), 'build without tools: %s', msg);
 
+% toolkit set and Model Settings > Code Generation > Toolkit (Apply simulated: the dialog writes the
+% value into ProjectERT_SIL, an entry of heater_gen.sldd, then runs the PostApplyCallback)
+t = evalc('toolkit set watchdog_ms 1000');
+assert(contains(t, 'watchdog_ms = 1000'), 'set: %s', t);
+assert(contains(fileread(fullfile(root, 'target', 'rp2040', 'main.c')), 'WATCHDOG_MS     1000u'), 'main.c: no 1000 ms watchdog');
+tab(root, 'pico', 1000);
+s0 = state();
+reject('toolkit:invalid', 'set', 'watchdog_ms', '5');
+reject('toolkit:invalid', 'set', 'watchdog_ms', 'abc');
+msg = reject('toolkit:usage', 'set', 'tick_hz', '500');
+assert(contains(msg, 'known: watchdog_ms'), 'set tick_hz: %s', msg);
+assert(isempty(diff_state(s0, state())), 'refused set changed files');
+apply(root, 'TkWatchdogMs', 2000, '');
+tab(root, 'pico', 2000);
+s0 = state();
+apply(root, 'TkBoard', 'nosuch', 'unknown board "nosuch"');
+d = diff_state(s0, state());
+assert(isempty(d), 'refused Apply changed %s', strjoin(d, ', '));
+tab(root, 'pico', 2000);                          % the dialog's edit is gone: project.json again
+apply(root, 'TkBoard', 'rp2040', '');
+tab(root, 'rp2040', 2000);
+t = evalc('toolkit board set pico');
+assert(contains(t, 'rp2040 -> pico, 2 of 2'), 'board set back from rp2040: %s', t);
+
 % a project board (custom PCB): copied from rp2040, checked like a shipped one, in Model Settings
 reject('toolkit:invalid', 'board', 'new', 'pico', 'From', 'rp2040');
 reject('toolkit:usage', 'board', 'new', 'mypcb');
@@ -458,8 +483,40 @@ cs = getValue(getEntry(getSection(dd, 'Configurations'), 'ProjectERT'));
 close(dd);
 got = {get_param(cs, 'ProdHWDeviceType'), get_param(cs, 'DenormalBehavior'), get_param(cs, 'ProdEndianess'), ...
     get_param(cs, 'HardwareBoard'), get_param(cs, 'SystemTargetFile')};
-want = {dev, den, 'LittleEndian', tk.boards(p.board).title, 'ert.tlc'};
+want = {dev, den, 'LittleEndian', tk.boards(p.board).title, 'toolkit_ert.tlc'};
 assert(isequal(got, want), 'ProjectERT: %s', strjoin(got, ', '));
+end
+
+function tab(root, board, wd)
+% project.json and both configurations' Toolkit tab (toolkit_ert.tlc): BOARD, watchdog WD ms
+p = tk.json_read(fullfile(root, 'project.json'));
+assert(strcmp(p.board, board) && p.watchdog_ms == wd, 'project.json: %s, %d ms', p.board, p.watchdog_ms);
+dd = Simulink.data.dictionary.open(fullfile(root, 'sldd', [p.name '_gen.sldd']));
+for n = {'ProjectERT_SIL', 'ProjectERT'}
+    cs = getValue(getEntry(getSection(dd, 'Configurations'), n{1}));
+    got = {get_param(cs, 'SystemTargetFile'), get_param(cs, 'TkBoard'), double(get_param(cs, 'TkWatchdogMs'))};
+    assert(isequal(got, {'toolkit_ert.tlc', board, wd}), '%s Toolkit tab: %s %s %d', n{1}, got{:});
+end
+close(dd);
+end
+
+function apply(root, key, v, err)
+% Model Settings > Toolkit: the dialog sets KEY = V in ProjectERT_SIL (heater_gen.sldd now unsaved),
+% then Apply runs the PostApplyCallback; ERR: the expected refusal ('' = accepted)
+p = tk.json_read(fullfile(root, 'project.json'));
+dd = Simulink.data.dictionary.open(fullfile(root, 'sldd', [p.name '_gen.sldd']));
+e = getEntry(getSection(dd, 'Configurations'), 'ProjectERT_SIL');
+cs = getValue(e);
+set_param(cs, key, v);
+setValue(e, cs);
+assert(dd.HasUnsavedChanges, 'dialog edit: %s_gen.sldd not changed', p.name);
+try
+    tk.stf_apply([], getComponent(getComponent(cs, 'Code Generation'), 'Target'));
+    assert(isempty(err), 'Apply %s = %s accepted', key, num2str(v));
+catch me
+    if isempty(err) || ~contains(me.message, err), rethrow(me); end
+end
+assert(~dd.HasUnsavedChanges, 'Apply left %s_gen.sldd unsaved', p.name);
 end
 
 function markers(root, want, gone)
