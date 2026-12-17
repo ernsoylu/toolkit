@@ -78,7 +78,10 @@ end
 function target_code(root, p)
 % ProjectERT stands in for ProjectERT_SIL in memory (every model resolves its ConfigSetRef from
 % <name>_gen.sldd: wrapper and modules get the same target settings, no model is changed), in
-% work/codegen_fw / cache_fw (no shared _sharedutils with SIL); packNGo -> work/codegen_src
+% work/codegen_fw/<board> / cache_fw/<board> (no shared _sharedutils with SIL, nor between boards:
+% the Hardware board is part of the configuration); packNGo -> work/codegen_src
+% ponytail: keyed by board name only; a board whose chip device changes (toolkit update) keeps a
+% stale folder: delete work/codegen_fw/<board> and work/cache_fw/<board> by hand.
 wr = [p.name '_wrapper'];
 models = [cellfun(@(m) m.name, p.modules, 'UniformOutput', false), {wr}];
 close_models(models);                               % reloaded below, resolving the swapped config
@@ -89,10 +92,11 @@ tgt.Name = 'ProjectERT_SIL';
 setValue(getEntry(cs, 'ProjectERT_SIL'), tgt);
 g0 = Simulink.fileGenControl('getConfig');
 undo = onCleanup(@() restore(models, dd, g0));
-Simulink.fileGenControl('set', 'CacheFolder', fullfile(root, 'work', 'cache_fw'), ...
-    'CodeGenFolder', fullfile(root, 'work', 'codegen_fw'), 'createDir', true);
+cg = fullfile(root, 'work', 'codegen_fw', p.board);
+Simulink.fileGenControl('set', 'CacheFolder', fullfile(root, 'work', 'cache_fw', p.board), ...
+    'CodeGenFolder', cg, 'createDir', true);
 evalc('slbuild(wr)');
-bi = load(fullfile(root, 'work', 'codegen_fw', [wr '_ert_rtw'], 'buildInfo.mat'));
+bi = load(fullfile(cg, [wr '_ert_rtw'], 'buildInfo.mat'));
 f = bi.buildInfo.Src.Files;
 bi.buildInfo.Src.Files = f(~strcmp({f.FileName}, 'rt_main.c'));   % ERT's static main (group Legacy): ours replaces it
 zf = fullfile(root, 'work', 'fw', [wr '_src.zip']);

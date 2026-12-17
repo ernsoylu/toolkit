@@ -183,7 +183,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   an intended rule change is patched in `testBoardRulesGolden`, never by regenerating the file.
 - `toolkit build` puts `ProjectERT` into `<name>_gen.sldd` under the name `ProjectERT_SIL` in memory
   (models closed first, `discardChanges` after): every model's ConfigSetRef resolves the target
-  config, no model is changed. Code in `work/codegen_fw` / `cache_fw`, packNGo -> `work/codegen_src`,
+  config, no model is changed. Code in `work/codegen_fw/<board>` / `cache_fw/<board>` (the Hardware board is part of the config: one `_sharedutils` per board), packNGo -> `work/codegen_src`,
   CMake out of source in `work/fw/build`; picotool from `PICOTOOL_FETCH_FROM_GIT_PATH` (default
   `~/pico/picotool-cache`, one copy per host). The WS2812 status program is pre-assembled in
   `main.c` (no pioasm).

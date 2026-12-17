@@ -314,7 +314,8 @@ t = evalc('toolkit board set rp2040');
 assert(contains(t, 'pico -> rp2040, 7 of 7 interface(s) with a pin') && ~contains(t, 'lost'), 'board set: %s', t);
 toolkit build
 c = fileread(fullfile(tgt, 'CMakeLists.txt'));
-assert(contains(c, 'set(PICO_BOARD none)') && contains(c, 'set(PICO_DEFAULT_BOOT_STAGE2 boot2_generic_03h)'), ...
+assert(contains(c, 'set(PICO_BOARD none)') && contains(c, 'set(PICO_DEFAULT_BOOT_STAGE2 boot2_generic_03h)') && ...
+    contains(c, 'add_compile_definitions(PICO_FLASH_SIZE_BYTES=2097152)'), ...
     'Board rp2040 CMakeLists:\n%s', c);
 assert(isfile(man), 'Board rp2040: manifest');
 end
@@ -327,7 +328,7 @@ toolkit io add status_led DO
 toolkit module add blinker Task fast Out 'status_led:boolean'
 toolkit module add keeper Task slow Out 'keeper_out:boolean'
 toolkit connect auto Yes true
-toolkit io assign status_led GP25
+toolkit io assign status_led onboard:led
 git('-C', root, 'add', '-A');
 git('-C', root, id{:}, 'commit', '-q', '-m', 'phase6 start');
 A = git('-C', sub, 'rev-parse', 'HEAD');

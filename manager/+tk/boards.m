@@ -15,6 +15,8 @@ function b = boards(name)
 %   pico_board: SDK board (flash size, board defines; 'none' = bare chip)
 %   boot2:      SDK boot stage 2 ('' = the SDK board's own; 'boot2_generic_03h' when the flash
 %               is unknown: slow reads, about twice the execution time, section 6)
+%   flash_bytes: flash size for a board without an SDK board header ([] = the header's; the bare
+%               chip says 2 MB, the SDK linker's default: set it to the PCB's flash chip)
 %   clk_sys_hz: clk_sys the pin rules assume (SDK default; io_init checks it at boot)
 %   vref_mv:    ADC reference default          adc_full: ADC full scale (counts)
 %   pwmi_budget: edges/s of all PWMI together (2 x max_freq each; provisional, S5)
@@ -35,7 +37,7 @@ if nargin
     f = f(strcmp(names, char(name)));
 end
 b = struct('name', {}, 'title', {}, 'target', {}, 'processor', {}, 'denormals', {}, 'pico_board', {}, 'boot2', {}, 'gpio', {}, ...
-    'resources', {}, 'adc', {}, 'pads', {}, 'ws2812', {}, 'clk_sys_hz', {}, 'vref_mv', {}, 'adc_full', {}, 'pwmi_budget', {}, 'file', {});
+    'resources', {}, 'flash_bytes', {}, 'adc', {}, 'pads', {}, 'ws2812', {}, 'clk_sys_hz', {}, 'vref_mv', {}, 'adc_full', {}, 'pwmi_budget', {}, 'file', {});
 for k = 1:numel(f)
     b(k) = merge(m, f(k), ~startsWith(f(k).folder, m));
 end
@@ -95,7 +97,7 @@ if isfield(s, 'resources') && isstruct(s.resources)
 end
 b = struct('name', n, 'title', s.title, 'target', c.target, 'processor', c.processor, ...
     'denormals', c.denormals, 'pico_board', char(opt(s, 'pico_board')), ...
-    'boot2', char(opt(s, 'boot2')), 'gpio', gpio, 'resources', res, ...
+    'boot2', char(opt(s, 'boot2')), 'gpio', gpio, 'resources', res, 'flash_bytes', opt(s, 'flash_bytes'), ...
     'adc', row(intersect(row(c.adc), gpio)), 'pads', row(opt(s, 'pads')), ...
     'ws2812', row(opt(s, 'ws2812')), 'clk_sys_hz', opt(c, 'clk_sys_hz'), 'vref_mv', opt(c, 'vref_mv'), ...
     'adc_full', opt(c, 'adc_full'), 'pwmi_budget', opt(c, 'pwmi_budget'), 'file', file);
