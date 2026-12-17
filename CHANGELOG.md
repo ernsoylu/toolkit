@@ -3,7 +3,7 @@
 Format: one section per release, newest first. Interface changes (types, constants, enums,
 block behaviour visible to a consumer) are marked **interface**.
 
-## Unreleased
+## v0.4.0 (2026-12-17)
 
 ### Added
 - Project manager: chips and boards are data files (`manager/chips/*.json`,
