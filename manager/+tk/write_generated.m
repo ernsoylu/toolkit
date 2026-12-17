@@ -35,7 +35,8 @@ tgt = copy(sil);
 tgt.Name = 'ProjectERT';
 % device first (it resets the rest); same settings as pil_target('check') for the board's PIL
 dev = struct('rp2040',  {{'ARM Compatible->ARM Cortex-M', 'FlushToZero'}}, ...       % SDK float: flush
-             'esp8266', {{'Generic->32-bit Embedded Processor', 'GradualUnderflow'}});   % libgcc soft float
+             'esp8266', {{'Generic->32-bit Embedded Processor', 'GradualUnderflow'}}, ... % libgcc soft float
+             'esp32',   {{'Generic->32-bit Embedded Processor', 'GradualUnderflow'}});   % provisional: C3.1 PIL
 set_param(tgt, 'ProdHWDeviceType', dev.(t){1});
 set_param(tgt, 'DenormalBehavior', dev.(t){2}, 'ProdEndianess', 'LittleEndian', 'ProdIntDivRoundTo', 'Zero');
 set_param(tgt, 'PortableWordSizes', 'off', 'GenerateSampleERTMain', 'off', 'GenCodeOnly', 'on', ...

@@ -5,8 +5,9 @@ function flash(varargin)
 %   (else RP2040_PIL_PORT) names it. After flashing, asks the firmware for its build id ('v').
 [~, o] = tk.args(varargin, struct('Port', '', 'Force', false), 0);
 [~, root, p] = tk.ctx();
-if ~strcmp(tk.boards(p.board).target, 'rp2040')
-    error('toolkit:notImplemented', 'ESP8266 target: not implemented yet, models and wrapper are ready.');
+tg = tk.boards(p.board).target;
+if ~strcmp(tg, 'rp2040')
+    error('toolkit:notImplemented', '%s target: not implemented yet, models and wrapper are ready.', upper(tg));
 end
 man = fullfile(root, 'work', 'fw', [p.name '.manifest.json']);
 if ~isfile(man)

@@ -7,8 +7,9 @@ function build(varargin)
 %   AllowUnwired true accepts open module inputs, undriven outputs and unread inputs.
 [~, o] = tk.args(varargin, struct('NoFirmware', false, 'AllowUnwired', false), 0);
 [~, root, p] = tk.ctx();
-if ~strcmp(tk.boards(p.board).target, 'rp2040')
-    error('toolkit:notImplemented', 'ESP8266 target: not implemented yet, models and wrapper are ready.');
+tg = tk.boards(p.board).target;
+if ~strcmp(tg, 'rp2040')
+    error('toolkit:notImplemented', '%s target: not implemented yet, models and wrapper are ready.', upper(tg));
 end
 if ~o.NoFirmware, [tools, loc] = tk.fw_tools(root); end
 fw = fullfile(root, 'work', 'fw');

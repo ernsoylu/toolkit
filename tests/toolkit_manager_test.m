@@ -335,6 +335,15 @@ tc.verifyEqual(cellfun(@(k) tk.pin_ranges(fit(k)), {'DI', 'AIN', 'ENC'}, 'Unifor
     {'GP0..GP29', 'GP26..GP29', 'GP0..GP28'});
 b = tk.boards('rp2040');
 tc.verifyEqual({b.pico_board, b.boot2, b.ws2812}, {'none', 'boot2_generic_03h', []});
+% ESP32: the module's pads, the HW-394 header (no GPIO0: BOOT button only); ADC1 pins only
+w = tk.boards('esp32_wroom_32d');
+h = tk.boards('hw394');
+tc.verifyEqual({w.target, tk.pin_ranges(w.gpio), tk.pin_ranges(w.adc)}, ...
+    {'esp32', 'GP0, GP2, GP4..GP5, GP12..GP19, GP21..GP23, GP25..GP27, GP32..GP36, GP39', 'GP32..GP36, GP39'});
+tc.verifyEqual(setdiff(w.gpio, h.gpio), 0);
+p = struct('interfaces', {{struct('name', 'led', 'kind', 'DO', 'init', false, 'safe', false)}}, ...
+    'assign', struct('hw394', struct('led', struct('pin', 2))));
+tc.verifyError(@() tk.assignments(p, 'hw394'), 'toolkit:notImplemented');
 end
 
 function g = board_rules(names)

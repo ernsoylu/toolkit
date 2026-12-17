@@ -19,8 +19,8 @@ for n = fieldnames(s)'
     i = find(strcmp(ifaces, n{1}), 1);
     if isempty(i), bad('%s: no interface "%s"', f, n{1}); end
     kd = tk.kinds(p.interfaces{i}.kind);
-    if strcmp(b.target, 'esp8266')
-        error('toolkit:notImplemented', '%s: ESP8266 target: not implemented yet, models and wrapper are ready.', f);
+    if ~strcmp(b.target, 'rp2040')
+        error('toolkit:notImplemented', '%s: %s target: not implemented yet, models and wrapper are ready.', f, upper(b.target));
     end
     x = s.(n{1});
     if ~isstruct(x) || ~isscalar(x), bad('%s: must be an object', f); end

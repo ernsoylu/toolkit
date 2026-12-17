@@ -25,7 +25,8 @@ function manager_scenario(phase)
 %   file names v0.0.1; the broken update leaves the project on B, unchanged, and still building.
 %   manager_scenario('phase7'): the ESP8266 placeholder (docs/manager_design.md Phase 7 checks), with the
 %   RP2040 tools hidden: switching board pico -> esp8266 by editing project.json keeps the pico pins,
-%   generate gives the ESP8266 ProjectERT; io assign / build / flash raise toolkit:notImplemented;
+%   generate gives the ESP8266 ProjectERT; io assign / build / flash raise toolkit:notImplemented
+%   (the same on hw394, target esp32);
 %   back on pico the target code builds; toolkit new Board esp8266 (closes this project, last).
 %   manager_scenario('bench'): Phase 5 on a wired RP2040 (GP15 -> GP3, GP6, GP7; GP13 -> GP4;
 %   GP14 -> GP5): a 2 kHz 25 % PWMO into a CNT and a PWMI, a DO quadrature pattern (400 steps
@@ -391,6 +392,14 @@ assert(contains(t, 'pin (esp8266)') && contains(t, 'status_led'), 'io list: %s',
 for c = {{'io', 'assign', 'status_led', 'GP2'}, {'build'}, {'build', 'NoFirmware', 'true'}, {'flash'}}
     msg = reject('toolkit:notImplemented', c{1}{:});
     assert(contains(msg, 'models and wrapper are ready'), '%s: %s', strjoin(c{1}, ' '), msg);
+end
+board('hw394');                                   % ESP32 placeholder: same path, own target folder
+toolkit generate
+assert(isfile(fullfile(root, 'target', 'esp32', 'README.md')), 'no target/esp32/README.md');
+device(root, 'Generic->32-bit Embedded Processor', 'GradualUnderflow');
+for c = {{'io', 'assign', 'status_led', '2'}, {'build', 'NoFirmware', 'true'}}
+    msg = reject('toolkit:notImplemented', c{1}{:});
+    assert(contains(msg, 'ESP32 target'), '%s: %s', strjoin(c{1}, ' '), msg);
 end
 p = tk.json_read('project.json');
 assert(p.assign.pico.status_led.pin == 25 && p.assign.pico.temp_in.pin == 26, 'pico pins lost');

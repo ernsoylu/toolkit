@@ -53,8 +53,8 @@ switch lower(char(sub))
         if isempty(i), error('toolkit:invalid', 'io: no interface "%s".', n); end
         b = tk.boards(o.Board);
         if isempty(b), error('toolkit:invalid', 'io assign: unknown board "%s".', o.Board); end
-        if strcmp(b.target, 'esp8266')
-            error('toolkit:notImplemented', 'io assign: ESP8266 target: not implemented yet, models and wrapper are ready.');
+        if ~strcmp(b.target, 'rp2040')
+            error('toolkit:notImplemented', 'io assign: %s target: not implemented yet, models and wrapper are ready.', upper(b.target));
         end
         pin = regexp(pos{2}, '^(?:GP)?(\d+)$', 'tokens', 'once', 'ignorecase');
         if isempty(pin), error('toolkit:usage', 'io assign: pin "%s" is not GP<n> or <n>.', pos{2}); end
@@ -118,7 +118,7 @@ if isempty(p.interfaces), fprintf('No interfaces (toolkit io add <name> <Kind>).
 b = tk.boards(p.board);
 fit = @(k) [];
 a = struct('name', {}, 'pin', {}, 'kind', {});
-if ~strcmp(b.target, 'esp8266'), [a, fit] = tk.assignments(p, p.board); end
+if strcmp(b.target, 'rp2040'), [a, fit] = tk.assignments(p, p.board); end
 used = [a.pin, [a(strcmp({a.kind}, 'ENC')).pin] + 1];
 fprintf('%-16s %-5s %-28s %-24s %s\n', 'interface', 'kind', 'settings', ['pin (' p.board ')'], 'connections');
 for k = 1:numel(p.interfaces)
