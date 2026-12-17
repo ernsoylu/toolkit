@@ -16,7 +16,8 @@ function manager_scenario(phase)
 %   (docs/manager_design.md Phase 4 checks): build refuses unassigned interfaces, io list shows free pins,
 %   assigning a pin changes only project.json and target/, pin rule rejections, build NoFirmware
 %   (target code, no model or dictionary changed). 'firmware' (SDK, compiler, kernel): full build
-%   with manifest; flash refuses a changed project and a build that failed at link. 'board': flash,
+%   with manifest; flash refuses a changed project and a build that failed at link; the same pins
+%   build on the bare chip (Board rp2040). 'board': flash,
 %   the board answers with the build id, no fault after 5 s.
 %   manager_scenario('phase6'): toolkit update (docs/manager_design.md Phase 6 checks) against a clone of
 %   the submodule with a revision B (tag v0.0.1) and a revision that breaks generate (tag broken):
@@ -300,6 +301,17 @@ reject('toolkit:injected', 'build');
 setenv('TOOLKIT_FAIL_AT', '');
 assert(~isfile(man), 'a failed build leaves no manifest');
 reject('toolkit:noBuild', 'flash');
+
+% bare chip: the same pins on Board rp2040 (SDK board none, generic boot stage 2) build
+p = tk.json_read('project.json');
+p.assign.rp2040 = p.assign.pico;
+p.board = 'rp2040';
+tk.json_write('project.json', p);
+toolkit build
+c = fileread(fullfile(tgt, 'CMakeLists.txt'));
+assert(contains(c, 'set(PICO_BOARD none)') && contains(c, 'set(PICO_DEFAULT_BOOT_STAGE2 boot2_generic_03h)'), ...
+    'Board rp2040 CMakeLists:\n%s', c);
+assert(isfile(man), 'Board rp2040: manifest');
 end
 
 function phase6(root)

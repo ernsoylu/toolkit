@@ -3,6 +3,7 @@
 # PICO_TOOLCHAIN_PATH, FREERTOS_KERNEL_PATH, PICOTOOL_FETCH_FROM_GIT_PATH and TK_BUILD_ID.
 cmake_minimum_required(VERSION 3.13)
 set(PICO_BOARD {{pico_board}})
+{{boot2}}
 include(${CMAKE_CURRENT_LIST_DIR}/../../toolkit/pil/rp2040/pico_sdk_import.cmake)
 set(FREERTOS_CONFIG_FILE_DIRECTORY ${CMAKE_CURRENT_LIST_DIR})
 include(${FREERTOS_KERNEL_PATH}/portable/ThirdParty/GCC/RP2040/FreeRTOS_Kernel_import.cmake)

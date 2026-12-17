@@ -329,6 +329,12 @@ function testBoardRulesGolden(tc)
 g = jsondecode(fileread(fullfile(fileparts(mfilename('fullpath')), 'board_rules_golden.json')));
 n = fieldnames(g)';
 tc.verifyEqual(board_rules(n), g);
+% bare chip: every GPIO, all four ADC inputs, the generic boot stage 2
+[~, fit] = tk.assignments(struct('interfaces', {{}}), 'rp2040');
+tc.verifyEqual(cellfun(@(k) tk.pin_ranges(fit(k)), {'DI', 'AIN', 'ENC'}, 'UniformOutput', false), ...
+    {'GP0..GP29', 'GP26..GP29', 'GP0..GP28'});
+b = tk.boards('rp2040');
+tc.verifyEqual({b.pico_board, b.boot2, b.ws2812}, {'none', 'boot2_generic_03h', []});
 end
 
 function g = board_rules(names)
@@ -336,7 +342,8 @@ p = struct('interfaces', {{}});
 g = struct();
 for nm = names
     b = tk.boards(nm{1});
-    r = rmfield(b, {'name', 'gpio', 'out_only', 'adc'});
+    f = {'target', 'pico_board', 'pads', 'ws2812', 'clk_sys_hz', 'vref_mv', 'adc_full', 'pwmi_budget'};
+    r = cell2struct(cellfun(@(x) b.(x), f, 'UniformOutput', false), f, 2);
     r.pads = tk.pin_ranges(r.pads);
     if ~strcmp(b.target, 'esp8266')
         [~, fit] = tk.assignments(p, b.name);
