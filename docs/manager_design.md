@@ -80,6 +80,8 @@ What each command changes (every mutating command is one transaction, section 4)
 | `io add` / `io remove` | `interfaces` (+ its assignments on remove) | yes | no; `remove` refuses while connections use it (`Cascade true`) |
 | `io assign` / `io unassign` | `assign.<board>` | yes | no |
 | `io list` | no | no | no |
+| `board set` | `board`, `assign.<new board>` (pins of the old board that fit) | yes | no |
+| `board new` | no | no | creates `target/boards/<name>.json` (a project board) |
 | `connect` / `disconnect` / `connect auto` | `connections` (`auto` only after confirmation, or with `Yes true`) | yes | no |
 | `generate` | no (reads it) | yes | no |
 | `build` | no | runs `generate`, then `work/` only | no |
@@ -150,7 +152,7 @@ name must be a valid identifier; it defaults to the folder name, `Name` override
       "temp_in":    { "pin": 26 },
       "heater_pwm": { "pin": 15 },
       "start_btn":  { "pin": 2, "pull": "up", "invert": true },
-      "status_led": { "pin": 25 }
+      "status_led": { "onboard": "led" }
     }
   },
   "connections": [
@@ -814,19 +816,44 @@ limits, update with the firmware build), README test table, generated project RE
 
 ## 6. Boards and pin rules
 
-| Board | Target | SDK `PICO_BOARD` | `clk_sys_hz` | Status |
+| Board | Chip | SDK `PICO_BOARD` | `clk_sys_hz` | Status |
 |-------|--------|------------------|--------------|--------|
 | `pico` | RP2040 | `pico` | SDK default of the pinned SDK | M1 (M2 kinds in M2) |
 | `rp2040_zero` | RP2040 | `waveshare_rp2040_zero` | SDK default of the pinned SDK | M1 (the board on the bench, S4) |
+| `rp2040` | RP2040 | `none`, `boot2_generic_03h` | SDK default | bare chip: every GPIO (C0) |
 | `esp8266` | ESP8266 | - | - | interfaces / models / wrapper only (M2, Phase 7) |
+| `esp32_wroom_32d` | ESP32 | - | - | every module pad; interfaces / models / wrapper only (C3) |
+| `hw394` | ESP32 | - | - | HW-394 devkit header; LED and BOOT button as resources; as above |
+
+Data (C0): `manager/chips/<chip>.json` holds the chip facts (target, code generation device and
+denormals, usable GPIOs with the excluded pins and why, ADC pins, clock, limits);
+`manager/boards/<board>.json` the board facts: `chip`, `title` (its name in Model Settings >
+Hardware board, `tk.register_boards`), `gpio` (pins free for plain interfaces), `resources`, SDK
+board, boot stage 2, pads, status light. `tk.boards` merges the two and checks them (board pins
+are chip GPIOs; resource pins are chip GPIOs, not in `gpio` and not in another resource; resource
+kinds exist; titles are unique). A project board `target/boards/<name>.json` (a custom PCB, made by
+`toolkit board new <name> From <board>` and then edited) is read and checked the same way while
+its project is open; an error names its file.
+
+**Resources** are a board's on-board parts, `"resources": { "led": { "pins": [25], "kinds":
+["DO", "PWMO"], "note": "green LED to GND" } }`. Their pins are reserved: an interface binds to
+one by name, `toolkit io assign status_led onboard:led` (`assign.<board>.<name>.onboard`; its kind
+must be in `kinds`, the pin comes from the board), and a plain pin assignment on a resource pin is
+refused with a message naming the resource. `io list` prints each resource with its pin, note and
+kinds. A resource with kinds has one pin (multi-pin parts such as an OLED become bus devices, D0).
+
+`toolkit board set <name>` switches `board` and keeps the interfaces: each pin of the old board's
+assignment set is copied to the new board's set if the new board's rules accept it (pins already
+set for the new board win), every other one is reported with the reason. A board whose target has
+no pin rules yet (ESP) gets no assignment set.
 
 The board table also gives `PICO_BOARD` to the generated `CMakeLists.txt` (flash size, board
 defines); boot stage 2 is the board's own (`pico`: W25Q080; `rp2040_zero`: W25Q080): S5 measured
 `boot2_generic_03h` (slow serial reads) doubling execution times; it stays the fallback for a
 board whose flash is unknown.
 
-Board `pico`: a pin carries exactly one interface. Usable pins: GP0..GP22, GP25..GP28 (GP23 SMPS
-mode, GP24 VBUS sense, GP29 VSYS/3 are used by the Pico board). PIO: 8 state machines (2 blocks
+Board `pico`: a pin carries exactly one interface. Free pins: GP0..GP22, GP26..GP28 (GP23 SMPS
+mode, GP24 VBUS sense, GP29 VSYS/3 are used by the Pico board); resource `led` on GP25 (DO / PWMO). PIO: 8 state machines (2 blocks
 x 4), all available to `CNT` + `ENC`; a block loads only the programs its state machines run (32
 instruction slots per block; both programs together must fit, checked when the templates are
 written). PWMI budget: 40 000 edges/s for all PWMI together (provisional, S5).
@@ -834,9 +861,9 @@ written). PWMI budget: 40 000 edges/s for all PWMI together (provisional, S5).
 | Interface kind | Allowed pins | Notes |
 |----------------|--------------|-------|
 | DI | GP0..GP22, GP26..GP28 | `pull` up / down / none, `invert` |
-| DO | GP0..GP22, GP25..GP28 | GP25 = on-board LED (not on the header); `invert` |
+| DO | GP0..GP22, GP26..GP28, `onboard:led` (GP25) | `invert` |
 | AIN | GP26..GP28 (ADC0..2) | 12-bit, converted to mV, `vref_mv` default 3300 |
-| PWMO | GP0..GP22, GP25..GP28 | slice = (pin >> 1) & 7, channel = pin & 1; interfaces on one slice must have the same `freq`; GPn and GPn+16 are the same channel -> conflict |
+| PWMO | GP0..GP22, GP26..GP28, `onboard:led` (GP25) | slice = (pin >> 1) & 7, channel = pin & 1; interfaces on one slice must have the same `freq`; GPn and GPn+16 are the same channel -> conflict |
 | AOUT | none | no DAC on the RP2040 |
 | PWMI | GP0..GP22, GP26..GP28 | edge interrupts on core1, `max_freq` <= 20 kHz each; `pull`, `invert` |
 | CNT | GP0..GP22, GP26..GP28 | one PIO state machine; `max_freq` <= 1 MHz (provisional, measured in Phase 5) |

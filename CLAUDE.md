@@ -176,6 +176,11 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   uses `TaskRate = Ts_<mod>`; `tk.rates` names blocks at another rate, never fixes them.
 - Pins live only in `target/<t>/` (`tk.assignments` = pin rules, `tk.target_rp2040` fills
   `manager/templates/rp2040/` with `{{key}}`); wrapper port Descriptions carry no pin.
+- Boards are data: `manager/chips/<chip>.json` + `manager/boards/<board>.json` (+ the open project's
+  `target/boards/*.json`), merged and checked by `tk.boards` (no board facts in code). A new board
+  needs a unique `title` (Model Settings > Hardware board). On-board parts are `resources` (pins
+  reserved, `io assign x onboard:<name>`); `tests/board_rules_golden.json` is the v0.2.0 snapshot:
+  an intended rule change is patched in `testBoardRulesGolden`, never by regenerating the file.
 - `toolkit build` puts `ProjectERT` into `<name>_gen.sldd` under the name `ProjectERT_SIL` in memory
   (models closed first, `discardChanges` after): every model's ConfigSetRef resolves the target
   config, no model is changed. Code in `work/codegen_fw` / `cache_fw`, packNGo -> `work/codegen_src`,

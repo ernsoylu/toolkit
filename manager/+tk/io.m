@@ -3,6 +3,7 @@ function io(sub, varargin)
 %   toolkit io remove <name> [Cascade true]
 %   toolkit io list
 %   toolkit io assign <name> GP<n> [Pull ..] [Invert ..] [Vref ..] [Board ..]  |  io unassign <name>
+%   toolkit io assign <name> onboard:<resource> [..]   (an on-board part of the board, io list)
 %   Interfaces are what the application needs (board-independent root ports of the wrapper);
 %   kinds and their settings: tk.kinds. remove also drops the interface's pin assignments.
 [proj, root, p] = tk.ctx();
@@ -57,8 +58,14 @@ switch lower(char(sub))
             error('toolkit:notImplemented', 'io assign: %s target: not implemented yet, models and wrapper are ready.', upper(b.target));
         end
         pin = regexp(pos{2}, '^(?:GP)?(\d+)$', 'tokens', 'once', 'ignorecase');
-        if isempty(pin), error('toolkit:usage', 'io assign: pin "%s" is not GP<n> or <n>.', pos{2}); end
-        s = struct('pin', str2double(pin{1}));
+        ob = regexp(pos{2}, '^onboard:(\w+)$', 'tokens', 'once', 'ignorecase');
+        if ~isempty(ob)
+            s = struct('onboard', ob{1});
+        elseif ~isempty(pin)
+            s = struct('pin', str2double(pin{1}));
+        else
+            error('toolkit:usage', 'io assign: pin "%s" is not GP<n>, <n> or onboard:<resource>.', pos{2});
+        end
         kd = tk.kinds(p.interfaces{i}.kind);
         opt = {'Pull', 'pull'; 'Invert', 'invert'; 'Vref', 'vref_mv'; 'Swap', 'swap'};
         for r = 1:size(opt, 1)
@@ -73,7 +80,7 @@ switch lower(char(sub))
         if ~isfield(p.assign, o.Board), p.assign.(o.Board) = struct(); end
         p.assign.(o.Board).(n) = s;
         tk.save(proj, root, p, {});
-        fprintf('toolkit io assign: %s -> GP%d (%s)\n', n, s.pin, o.Board);
+        fprintf('toolkit io assign: %s -> %s (%s)\n', n, pos{2}, o.Board);
     case 'unassign'
         [pos, o] = tk.args(varargin, struct('Board', p.board), 1);
         n = pos{1};
@@ -117,7 +124,7 @@ function list(p)
 if isempty(p.interfaces), fprintf('No interfaces (toolkit io add <name> <Kind>).\n'); return; end
 b = tk.boards(p.board);
 fit = @(k) [];
-a = struct('name', {}, 'pin', {}, 'kind', {});
+a = struct('name', {}, 'pin', {}, 'onboard', {}, 'kind', {});
 if strcmp(b.target, 'rp2040'), [a, fit] = tk.assignments(p, p.board); end
 used = [a.pin, [a(strcmp({a.kind}, 'ENC')).pin] + 1];
 fprintf('%-16s %-5s %-28s %-24s %s\n', 'interface', 'kind', 'settings', ['pin (' p.board ')'], 'connections');
@@ -126,7 +133,9 @@ for k = 1:numel(p.interfaces)
     f = setdiff(fieldnames(i), {'name', 'kind'}, 'stable');
     st = strjoin(cellfun(@(x) sprintf('%s=%s', x, jsonencode(i.(x))), f, 'UniformOutput', false), ' ');
     j = find(strcmp({a.name}, i.name), 1);
-    if ~isempty(j)
+    if ~isempty(j) && ~isempty(a(j).onboard)
+        pin = sprintf('onboard:%s (GP%d)', a(j).onboard, a(j).pin);
+    elseif ~isempty(j)
         pin = sprintf('GP%d', a(j).pin);
     else
         pin = ['free: ' tk.pin_ranges(setdiff(fit(i.kind), used))];
@@ -136,6 +145,12 @@ for k = 1:numel(p.interfaces)
     cs = strjoin(cellfun(@(x) sprintf('%s->%s', x.producer, x.consumer), c, 'UniformOutput', false), ', ');
     if isempty(cs), cs = '-'; end
     fprintf('%-16s %-5s %-28s %-24s %s\n', i.name, i.kind, st, pin, cs);
+end
+for r = b.resources
+    k = strjoin(r.kinds, ' / ');
+    if isempty(k), k = 'no interface'; end
+    fprintf('(%s: on-board %s on %s, %s; %s: io assign <name> onboard:%s)\n', b.name, r.name, ...
+        tk.pin_ranges(r.pins), r.note, k, r.name);
 end
 if ~isempty(b.pads), fprintf('(%s: %s are solder pads on the back)\n', b.name, tk.pin_ranges(b.pads)); end
 end

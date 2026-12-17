@@ -1,14 +1,16 @@
 function [a, fit] = assignments(p, board)
 %ASSIGNMENTS Pin assignments of one board, checked against its pin rules (docs/manager_design.md section 6)
 %   and completed with defaults; errors (toolkit:invalid) name the field.
-%   a:   struct array, one per assigned interface: name, kind, pin, pull, invert, swap, vref_mv,
-%        adc (channel or []), pwm (tk.pwm + slice, chan; [] if not PWMO), pio ([block sm] of a
-%        CNT / ENC, else []), field
+%   a:   struct array, one per assigned interface: name, kind, pin, onboard (resource name or ''),
+%        pull, invert, swap, vref_mv, adc (channel or []), pwm (tk.pwm + slice, chan; [] if not
+%        PWMO), pio ([block sm] of a CNT / ENC, else []), field
+%   An entry has a pin (a free board pin, GP<n>) or onboard (an on-board resource of the board,
+%   whose pin is reserved for it).
 %   fit: @(kind) pins of the board that fit an interface of that kind
 b = tk.boards(board);
-inp = setdiff(b.gpio, b.out_only);
+inp = b.gpio;
 fit = @(kind) pins_for(tk.kinds(kind).pins, b, inp);
-a = struct('name', {}, 'kind', {}, 'pin', {}, 'pull', {}, 'invert', {}, 'swap', {}, ...
+a = struct('name', {}, 'kind', {}, 'pin', {}, 'onboard', {}, 'pull', {}, 'invert', {}, 'swap', {}, ...
     'vref_mv', {}, 'adc', {}, 'pwm', {}, 'pio', {}, 'field', {});
 if ~isfield(p, 'assign') || ~isfield(p.assign, board), return; end
 s = p.assign.(board);
@@ -24,18 +26,39 @@ for n = fieldnames(s)'
     end
     x = s.(n{1});
     if ~isstruct(x) || ~isscalar(x), bad('%s: must be an object', f); end
-    u = setdiff(fieldnames(x), [{'pin'}; kd.aset(:, 1)]);
-    if ~isempty(u), bad('%s.%s: unknown field (kind %s takes pin%s)', f, u{1}, kd.name, sprintf(', %s', kd.aset{:, 1})); end
-    if ~isfield(x, 'pin'), bad('%s.pin: missing', f); end
-    ok = fit(kd.name);
-    if isempty(ok)
-        bad('%s: no pin of board %s can provide kind %s (no DAC)', f, board, kd.name);
+    u = setdiff(fieldnames(x), [{'pin'; 'onboard'}; kd.aset(:, 1)]);
+    if ~isempty(u), bad('%s.%s: unknown field (kind %s takes pin or onboard%s)', f, u{1}, kd.name, sprintf(', %s', kd.aset{:, 1})); end
+    ob = '';
+    if isfield(x, 'onboard')
+        if isfield(x, 'pin'), bad('%s: pin and onboard both given (one or the other)', f); end
+        ob = x.onboard;
+        j = find(strcmp({b.resources.name}, ob), 1);
+        if ~ischar(ob) || isempty(j)
+            bad('%s.onboard: board %s has no on-board %s (it has: %s)', f, board, pin_text(ob), ...
+                strjoin([{b.resources.name} repmat({'none'}, 1, isempty(b.resources))], ', '));
+        end
+        if ~any(strcmp(b.resources(j).kinds, kd.name))
+            bad('%s.onboard: the on-board %s of board %s can be %s, not %s', f, ob, board, ...
+                strjoin([b.resources(j).kinds repmat({'no interface'}, 1, isempty(b.resources(j).kinds))], ' / '), kd.name);
+        end
+        pin = b.resources(j).pins;
+    else
+        if ~isfield(x, 'pin'), bad('%s.pin: missing', f); end
+        ok = fit(kd.name);
+        if isempty(ok)
+            bad('%s: no pin of board %s can provide kind %s (no DAC)', f, board, kd.name);
+        end
+        pin = x.pin;
+        j = find(arrayfun(@(r) isnumeric(pin) && isscalar(pin) && any(r.pins == pin), b.resources), 1);
+        if ~isempty(j)
+            bad('%s.pin: GP%d is the on-board %s of board %s: toolkit io assign %s onboard:%s', f, pin, ...
+                b.resources(j).name, board, n{1}, b.resources(j).name);
+        end
+        if ~isnumeric(pin) || ~isscalar(pin) || ~any(pin == ok)
+            bad('%s.pin: %s does not fit kind %s on board %s (allowed: %s)', f, pin_text(pin), kd.name, board, tk.pin_ranges(ok));
+        end
     end
-    pin = x.pin;
-    if ~isnumeric(pin) || ~isscalar(pin) || ~any(pin == ok)
-        bad('%s.pin: %s does not fit kind %s on board %s (allowed: %s)', f, pin_text(pin), kd.name, board, tk.pin_ranges(ok));
-    end
-    r = struct('name', n{1}, 'kind', kd.name, 'pin', pin, 'pull', 'none', 'invert', false, ...
+    r = struct('name', n{1}, 'kind', kd.name, 'pin', pin, 'onboard', ob, 'pull', 'none', 'invert', false, ...
         'swap', false, 'vref_mv', b.vref_mv, 'adc', [], 'pwm', [], 'pio', [], 'field', f);
     for k = 1:size(kd.aset, 1)
         key = kd.aset{k, 1};

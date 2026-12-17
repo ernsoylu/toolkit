@@ -3,7 +3,6 @@
   "chip": "esp8266",
   "pico_board": "",
   "gpio": [],
-  "out_only": [],
   "pads": [],
   "ws2812": null
 }

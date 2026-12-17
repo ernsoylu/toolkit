@@ -40,7 +40,7 @@ tk.register_boards();
 set_param(tgt, 'HardwareBoard', b.title);
 set_param(tgt, 'DenormalBehavior', b.denormals, 'ProdEndianess', 'LittleEndian', 'ProdIntDivRoundTo', 'Zero');
 set_param(tgt, 'PortableWordSizes', 'off', 'GenerateSampleERTMain', 'off', 'GenCodeOnly', 'on', ...
-    'Description', sprintf('%s. Target %s firmware code (toolkit build).', hdr, t));
+    'Description', sprintf('%s. Target %s firmware code for board %s (toolkit build).', hdr, t, p.board));
 put(cs, struct('ProjectERT_SIL', sil, 'ProjectERT', tgt), ...
     @(a, b) strcmp(get_param(a, 'Description'), get_param(b, 'Description')));
 if dd.HasUnsavedChanges, saveChanges(dd); end
