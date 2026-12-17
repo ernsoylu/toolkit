@@ -1,4 +1,5 @@
 {
+  "title": "RP2040 bare chip (toolkit)",
   "chip": "rp2040",
   "pico_board": "none",
   "boot2": "boot2_generic_03h",

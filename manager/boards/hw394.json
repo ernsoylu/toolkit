@@ -1,4 +1,5 @@
 {
+  "title": "HW-394 ESP32 devkit (toolkit)",
   "part": "HW-394 devkit (ESP32-WROOM-32D): the 30-pin header; GPIO0 only on the BOOT button, LED on GPIO2 (resources: C0 step 3 / D4)",
   "chip": "esp32",
   "pico_board": "",

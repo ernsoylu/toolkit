@@ -33,12 +33,12 @@ set_param(sil, 'EnableMultiTasking', 'on', 'FixedStep', 'auto', 'CombineOutputUp
     'Description', [hdr '. Host MIL / SIL: ToolkitERT, multitasking, step = fastest task.']);
 tgt = copy(sil);
 tgt.Name = 'ProjectERT';
-% device first (it resets the rest); same settings as pil_target('check') for the board's PIL
-dev = struct('rp2040',  {{'ARM Compatible->ARM Cortex-M', 'FlushToZero'}}, ...       % SDK float: flush
-             'esp8266', {{'Generic->32-bit Embedded Processor', 'GradualUnderflow'}}, ... % libgcc soft float
-             'esp32',   {{'Generic->32-bit Embedded Processor', 'GradualUnderflow'}});   % provisional: C3.1 PIL
-set_param(tgt, 'ProdHWDeviceType', dev.(t){1});
-set_param(tgt, 'DenormalBehavior', dev.(t){2}, 'ProdEndianess', 'LittleEndian', 'ProdIntDivRoundTo', 'Zero');
+% the board first (its processor sets the device and resets the rest); same device and denormals
+% as pil_target('check') for the board's PIL
+b = tk.boards(p.board);
+tk.register_boards();
+set_param(tgt, 'HardwareBoard', b.title);
+set_param(tgt, 'DenormalBehavior', b.denormals, 'ProdEndianess', 'LittleEndian', 'ProdIntDivRoundTo', 'Zero');
 set_param(tgt, 'PortableWordSizes', 'off', 'GenerateSampleERTMain', 'off', 'GenCodeOnly', 'on', ...
     'Description', sprintf('%s. Target %s firmware code (toolkit build).', hdr, t));
 put(cs, struct('ProjectERT_SIL', sil, 'ProjectERT', tgt), ...

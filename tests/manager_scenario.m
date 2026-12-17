@@ -435,8 +435,10 @@ p = tk.json_read(fullfile(root, 'project.json'));
 dd = Simulink.data.dictionary.open(fullfile(root, 'sldd', [p.name '_gen.sldd']));
 cs = getValue(getEntry(getSection(dd, 'Configurations'), 'ProjectERT'));
 close(dd);
-got = {get_param(cs, 'ProdHWDeviceType'), get_param(cs, 'DenormalBehavior'), get_param(cs, 'ProdEndianess')};
-assert(isequal(got, {dev, den, 'LittleEndian'}), 'ProjectERT: %s', strjoin(got, ', '));
+got = {get_param(cs, 'ProdHWDeviceType'), get_param(cs, 'DenormalBehavior'), get_param(cs, 'ProdEndianess'), ...
+    get_param(cs, 'HardwareBoard'), get_param(cs, 'SystemTargetFile')};
+want = {dev, den, 'LittleEndian', tk.boards(p.board).title, 'ert.tlc'};
+assert(isequal(got, want), 'ProjectERT: %s', strjoin(got, ', '));
 end
 
 function markers(root, want, gone)

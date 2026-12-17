@@ -1,4 +1,5 @@
 {
+  "title": "ESP32-WROOM-32D module (toolkit)",
   "part": "ESP32-WROOM-32D module, every usable pad (4 MB flash at 3.3 V; GPIO37 / 38 are not on a pad)",
   "chip": "esp32",
   "pico_board": "",
