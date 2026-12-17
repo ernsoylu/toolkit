@@ -3,7 +3,7 @@
 Format: one section per release, newest first. Interface changes (types, constants, enums,
 block behaviour visible to a consumer) are marked **interface**.
 
-## Unreleased
+## v0.3.0 (2026-12-17)
 
 ### Changed
 - **interface** `lib_signal/PI`: anti-windup by conditional integration. The integrator holds
