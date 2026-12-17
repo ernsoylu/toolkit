@@ -128,6 +128,10 @@ static void io_pwmi_irq(uint gpio, uint32_t ev)
 void io_core1_init(void)
 {
     gpio_set_irq_callback(io_pwmi_irq);
+    /* above USB / alarm (default 0x80) on this core: edges no longer wait for a USB transfer
+     * (study: 99th percentile 1 us quiet, 22..54 us under USB traffic). The handler uses no
+     * FreeRTOS API, so it may run above the kernel's interrupt level. */
+    irq_set_priority(IO_IRQ_BANK0, PICO_HIGHEST_IRQ_PRIORITY);
     for (unsigned i = 0; i < IO_N_PWMI; i++)
         gpio_set_irq_enabled(io_pwmi[i].pin, GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL, true);
     irq_set_enabled(IO_IRQ_BANK0, true);

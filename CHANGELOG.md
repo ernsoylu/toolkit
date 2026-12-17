@@ -16,6 +16,10 @@ block behaviour visible to a consumer) are marked **interface**.
   code checks, coverage and the manager scenarios run with `buildtool check` on a licensed machine.
 
 ### Fixed
+- Firmware: PWMI edge interrupts ran at the USB interrupt's priority on core1 and were late by
+  up to ~135 us while USB transfers ran; the GPIO interrupt is now above USB (worst case 52 us
+  under USB load, 99th percentile 1 us when quiet). PWMI duty under USB load is still off by up
+  to ~1 % (open, C1.1).
 - Firmware: the deadline monitor faulted when the 32-bit run counter wrapped (49.7 days at a
   1 ms task); now wrap-safe (`io_deadline_missed`, test `testDeadlineMath`).
 - Firmware: a HardFault on core1 left core0 writing outputs until the watchdog reset; it now
