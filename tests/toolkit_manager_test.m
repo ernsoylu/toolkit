@@ -321,6 +321,32 @@ end
 p.assign = struct(board, s);
 end
 
+function testBoardRulesGolden(tc)
+% the chip / board data files give the v0.2.0 pin rules (tests/board_rules_golden.json, made from
+% the old hardcoded table): pins that fit each kind, pads, status light, clock, ADC, PWMI budget.
+% A board in the golden must keep its rules; boards added since are checked by their own tests.
+% Change the golden only for an intended rule change: jsonencode(board_rules(...), 'PrettyPrint', true).
+g = jsondecode(fileread(fullfile(fileparts(mfilename('fullpath')), 'board_rules_golden.json')));
+n = fieldnames(g)';
+tc.verifyEqual(board_rules(n), g);
+end
+
+function g = board_rules(names)
+p = struct('interfaces', {{}});
+g = struct();
+for nm = names
+    b = tk.boards(nm{1});
+    r = rmfield(b, {'name', 'gpio', 'out_only', 'adc'});
+    r.pads = tk.pin_ranges(r.pads);
+    if ~strcmp(b.target, 'esp8266')
+        [~, fit] = tk.assignments(p, b.name);
+        for k = {tk.kinds().name}, r.fit.(k{1}) = tk.pin_ranges(fit(k{1})); end
+    end
+    g.(b.name) = r;
+end
+g = jsondecode(jsonencode(g));       % same shapes as the file (columns, [] for null)
+end
+
 function testIoMath(tc)
 % the C conversions of io_map.c (io_math.h), compiled and run on the host
 d = tempname;

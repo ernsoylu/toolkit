@@ -1,0 +1,52 @@
+{
+  "pico": {
+    "target": "rp2040",
+    "pico_board": "pico",
+    "pads": "-",
+    "ws2812": [],
+    "clk_sys_hz": 1.25E+8,
+    "vref_mv": 3300,
+    "adc_full": 4095,
+    "pwmi_budget": 40000,
+    "fit": {
+      "DI": "GP0..GP22, GP26..GP28",
+      "DO": "GP0..GP22, GP25..GP28",
+      "AIN": "GP26..GP28",
+      "PWMO": "GP0..GP22, GP25..GP28",
+      "AOUT": "-",
+      "PWMI": "GP0..GP22, GP26..GP28",
+      "CNT": "GP0..GP22, GP26..GP28",
+      "ENC": "GP0..GP21, GP26..GP27"
+    }
+  },
+  "rp2040_zero": {
+    "target": "rp2040",
+    "pico_board": "waveshare_rp2040_zero",
+    "pads": "GP17..GP25",
+    "ws2812": 16,
+    "clk_sys_hz": 1.25E+8,
+    "vref_mv": 3300,
+    "adc_full": 4095,
+    "pwmi_budget": 40000,
+    "fit": {
+      "DI": "GP0..GP15, GP17..GP29",
+      "DO": "GP0..GP15, GP17..GP29",
+      "AIN": "GP26..GP29",
+      "PWMO": "GP0..GP15, GP17..GP29",
+      "AOUT": "-",
+      "PWMI": "GP0..GP15, GP17..GP29",
+      "CNT": "GP0..GP15, GP17..GP29",
+      "ENC": "GP0..GP14, GP17..GP28"
+    }
+  },
+  "esp8266": {
+    "target": "esp8266",
+    "pico_board": "",
+    "pads": "-",
+    "ws2812": [],
+    "clk_sys_hz": [],
+    "vref_mv": [],
+    "adc_full": [],
+    "pwmi_budget": []
+  }
+}
