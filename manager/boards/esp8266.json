@@ -1,0 +1,8 @@
+{
+  "title": "ESP8266 bare chip (toolkit)",
+  "chip": "esp8266",
+  "pico_board": "",
+  "gpio": [],
+  "pads": [],
+  "ws2812": null
+}

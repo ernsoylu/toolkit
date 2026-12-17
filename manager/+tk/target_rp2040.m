@@ -1,6 +1,6 @@
 function target_rp2040(root, p, w, hdr)
 %TARGET_RP2040 Write target/rp2040/ from project.json and the wiring (tk.wiring): CMakeLists.txt,
-%   FreeRTOSConfig.h, main.c, io_map.c / io_map.h, io_math.h, README.md (next_steps.md Phases 4, 5).
+%   FreeRTOSConfig.h, main.c, io_map.c / io_map.h, io_math.h, README.md (docs/manager_design.md Phases 4, 5).
 %   Only assigned interfaces of the active board get pin code (build refuses unassigned ones).
 %   Task k (fastest first) calls <name>_wrapper_step<k-1> (<name>_wrapper_step with one task).
 d = fullfile(root, 'target', 'rp2040');
@@ -125,7 +125,13 @@ end
 
 status = '/* no status light on this board */';
 if ~isempty(b.ws2812), status = sprintf('#define STATUS_WS2812 %d   /* on-board RGB LED */', b.ws2812); end
-v = struct('header', hdr, 'name', p.name, 'board', p.board, 'wrapper', wr, 'pico_board', b.pico_board, ...
+boot2 = '# boot stage 2: the SDK board''s own';
+if ~isempty(b.boot2), boot2 = sprintf('set(PICO_DEFAULT_BOOT_STAGE2 %s)   # flash unknown: generic, slow reads', b.boot2); end
+if ~isempty(b.flash_bytes)                          % no SDK board header: the linker and the code need it
+    boot2 = sprintf('%s\nset(PICO_FLASH_SIZE_BYTES %d)\nadd_compile_definitions(PICO_FLASH_SIZE_BYTES=%d)', ...
+        boot2, b.flash_bytes, b.flash_bytes);
+end
+v = struct('header', hdr, 'name', p.name, 'board', p.board, 'wrapper', wr, 'pico_board', b.pico_board, 'boot2', boot2, ...
     'clk', sprintf('%d', b.clk_sys_hz), 'watchdog_ms', sprintf('%d', p.watchdog_ms), ...
     'max_prio', sprintf('%d', n + 3), 'monitor_prio', sprintf('%d', n + 2), 'status', status, ...
     'tasks', strjoin(rows, newline), 'decls', strjoin(decls, newline), 'init', strjoin(init, newline), ...

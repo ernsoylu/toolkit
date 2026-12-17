@@ -7,25 +7,29 @@ function manager_scenario(phase)
 %   step first with a failure injected after every write step (state must be unchanged), then
 %   for real; module update / simulation / code build; user dictionary entry kept by generate;
 %   edit-level rejections.
-%   manager_scenario('phase3'): wrapper generation (next_steps.md Phase 3 checks): counter modules
+%   manager_scenario('phase3'): wrapper generation (docs/manager_design.md Phase 3 checks): counter modules
 %   in two tasks give the S1 transfer sequences through the Rate Transitions, open enum (no zero
 %   member) / vector inputs get their initial values, generate twice leaves every file unchanged,
 %   module models and the user dictionary are never written, Model Advisor layout checks pass;
 %   rejected: a renamed port, a module at a foreign rate, a missing model, C symbol clashes, dims.
 %   manager_scenario('phase4' | 'firmware' | 'board'): the section 1 example with pins
-%   (next_steps.md Phase 4 checks): build refuses unassigned interfaces, io list shows free pins,
+%   (docs/manager_design.md Phase 4 checks): build refuses unassigned interfaces, io list shows free pins,
 %   assigning a pin changes only project.json and target/, pin rule rejections, build NoFirmware
 %   (target code, no model or dictionary changed). 'firmware' (SDK, compiler, kernel): full build
-%   with manifest; flash refuses a changed project and a build that failed at link. 'board': flash,
+%   with manifest; flash refuses a changed project and a build that failed at link; the same pins
+%   build on the bare chip (Board rp2040). 'board': flash,
 %   the board answers with the build id, no fault after 5 s.
-%   manager_scenario('phase6'): toolkit update (next_steps.md Phase 6 checks) against a clone of
+%   manager_scenario('phase6'): toolkit update (docs/manager_design.md Phase 6 checks) against a clone of
 %   the submodule with a revision B (tag v0.0.1) and a revision that breaks generate (tag broken):
 %   a dirty submodule / project is refused and left as it is; A -> B builds and every generated
 %   file names v0.0.1; the broken update leaves the project on B, unchanged, and still building.
-%   manager_scenario('phase7'): the ESP8266 placeholder (next_steps.md Phase 7 checks), with the
-%   RP2040 tools hidden: switching board pico -> esp8266 by editing project.json keeps the pico pins,
-%   generate gives the ESP8266 ProjectERT; io assign / build / flash raise toolkit:notImplemented;
-%   back on pico the target code builds; toolkit new Board esp8266 (closes this project, last).
+%   manager_scenario('phase7'): the ESP8266 placeholder (docs/manager_design.md Phase 7 checks), with the
+%   RP2040 tools hidden: board set pico -> esp8266 keeps the pico pins and reports the ones it
+%   cannot carry, generate gives the ESP8266 ProjectERT; io assign / build / flash raise
+%   toolkit:notImplemented (the same on hw394, target esp32); back on pico the target code builds;
+%   a project board (board new mypcb From rp2040) is checked like a shipped one, gets an on-board
+%   LED by editing its file, and is the Hardware board of ProjectERT; toolkit new Board esp8266
+%   (closes this project, last).
 %   manager_scenario('bench'): Phase 5 on a wired RP2040 (GP15 -> GP3, GP6, GP7; GP13 -> GP4;
 %   GP14 -> GP5): a 2 kHz 25 % PWMO into a CNT and a PWMI, a DO quadrature pattern (400 steps
 %   forward, 200 back) into an ENC, the same PWMO into a PWMI limited to 100 Hz (blocks, then
@@ -223,7 +227,8 @@ toolkit connect auto Yes true
 msg = reject('toolkit:build', 'build', 'NoFirmware', 'true');
 assert(contains(msg, 'temp_in has no pin') && contains(msg, 'status_led has no pin'), 'unassigned: %s', msg);
 t = evalc('toolkit io list');
-assert(contains(t, 'free: GP26..GP28') && contains(t, 'free: GP0..GP22, GP25..GP28'), 'io list: %s', t);
+assert(contains(t, 'free: GP26..GP28') && contains(t, 'free: GP0..GP22, GP26..GP28') && ...
+    contains(t, 'on-board led on GP25') && ~contains(t, 'GP25..'), 'io list: %s', t);
 
 % a pin changes only project.json and the target sources
 s0 = state();
@@ -233,7 +238,10 @@ tgt = fullfile(root, 'target', 'rp2040');
 assert(all(startsWith(d, tgt) | strcmp(d, fullfile(root, 'project.json'))) && any(startsWith(d, tgt)), ...
     'io assign changed %s', strjoin(d, ', '));
 reject('toolkit:invalid', 'io', 'assign', 'heater_pwm', 'GP26');         % used by temp_in
-reject('toolkit:invalid', 'io', 'assign', 'start_btn', 'GP25');          % LED pin: outputs only
+msg = reject('toolkit:invalid', 'io', 'assign', 'status_led', 'GP25');   % the on-board LED: by name
+assert(contains(msg, 'onboard:led'), 'LED pin: %s', msg);
+msg = reject('toolkit:invalid', 'io', 'assign', 'start_btn', 'onboard:led');
+assert(contains(msg, 'can be DO / PWMO, not DI'), 'LED as input: %s', msg);
 reject('toolkit:invalid', 'io', 'assign', 'start_btn', 'GP2', 'Vref', '3000');   % not a DI setting
 toolkit io assign heater_pwm GP15
 toolkit io assign start_btn GP2 Pull up Invert true
@@ -300,6 +308,16 @@ reject('toolkit:injected', 'build');
 setenv('TOOLKIT_FAIL_AT', '');
 assert(~isfile(man), 'a failed build leaves no manifest');
 reject('toolkit:noBuild', 'flash');
+
+% bare chip: the same pins on Board rp2040 (SDK board none, generic boot stage 2) build
+t = evalc('toolkit board set rp2040');
+assert(contains(t, 'pico -> rp2040, 7 of 7 interface(s) with a pin') && ~contains(t, 'lost'), 'board set: %s', t);
+toolkit build
+c = fileread(fullfile(tgt, 'CMakeLists.txt'));
+assert(contains(c, 'set(PICO_BOARD none)') && contains(c, 'set(PICO_DEFAULT_BOOT_STAGE2 boot2_generic_03h)') && ...
+    contains(c, 'add_compile_definitions(PICO_FLASH_SIZE_BYTES=2097152)'), ...
+    'Board rp2040 CMakeLists:\n%s', c);
+assert(isfile(man), 'Board rp2040: manifest');
 end
 
 function phase6(root)
@@ -310,7 +328,7 @@ toolkit io add status_led DO
 toolkit module add blinker Task fast Out 'status_led:boolean'
 toolkit module add keeper Task slow Out 'keeper_out:boolean'
 toolkit connect auto Yes true
-toolkit io assign status_led GP25
+toolkit io assign status_led onboard:led
 git('-C', root, 'add', '-A');
 git('-C', root, id{:}, 'commit', '-q', '-m', 'phase6 start');
 A = git('-C', sub, 'rev-parse', 'HEAD');
@@ -368,10 +386,10 @@ toolkit io add temp_in AIN
 toolkit module add blinker Task fast In 'temp_in:mUScal0p1_u16' Out 'status_led:boolean'
 toolkit module add keeper Task slow Out 'keeper_out:boolean'
 toolkit connect auto Yes true
-toolkit io assign status_led GP25
+toolkit io assign status_led onboard:led
 toolkit io assign temp_in GP26
-board('esp8266');
-toolkit generate
+t = evalc('toolkit board set esp8266');
+assert(contains(t, 'pico -> esp8266, 0 of 2') && contains(t, 'status_led lost its pin: ESP8266 target'), 'board set: %s', t);
 assert(isfile(fullfile(root, 'target', 'esp8266', 'README.md')), 'no target/esp8266/README.md');
 device(root, 'Generic->32-bit Embedded Processor', 'GradualUnderflow');
 t = evalc('toolkit io list');
@@ -380,14 +398,44 @@ for c = {{'io', 'assign', 'status_led', 'GP2'}, {'build'}, {'build', 'NoFirmware
     msg = reject('toolkit:notImplemented', c{1}{:});
     assert(contains(msg, 'models and wrapper are ready'), '%s: %s', strjoin(c{1}, ' '), msg);
 end
+toolkit board set hw394                           % ESP32 placeholder: same path, own target folder
+assert(isfile(fullfile(root, 'target', 'esp32', 'README.md')), 'no target/esp32/README.md');
+device(root, 'Generic->32-bit Embedded Processor', 'GradualUnderflow');
+for c = {{'io', 'assign', 'status_led', '2'}, {'build', 'NoFirmware', 'true'}}
+    msg = reject('toolkit:notImplemented', c{1}{:});
+    assert(contains(msg, 'ESP32 target'), '%s: %s', strjoin(c{1}, ' '), msg);
+end
 p = tk.json_read('project.json');
-assert(p.assign.pico.status_led.pin == 25 && p.assign.pico.temp_in.pin == 26, 'pico pins lost');
-board('pico');
-toolkit generate
+assert(strcmp(p.assign.pico.status_led.onboard, 'led') && p.assign.pico.temp_in.pin == 26 && ...
+    isequal(fieldnames(p.assign), {'pico'}), 'assign after board set: %s', jsonencode(p.assign));
+t = evalc('toolkit board set pico');
+assert(contains(t, 'hw394 -> pico, 2 of 2'), 'board set back: %s', t);
 device(root, 'ARM Compatible->ARM Cortex-M', 'FlushToZero');
 toolkit build NoFirmware true AllowUnwired true
 msg = reject('toolkit:missingTool', 'build');
 assert(contains(msg, 'no_rp2040_tools'), 'build without tools: %s', msg);
+
+% a project board (custom PCB): copied from rp2040, checked like a shipped one, in Model Settings
+reject('toolkit:invalid', 'board', 'new', 'pico', 'From', 'rp2040');
+reject('toolkit:usage', 'board', 'new', 'mypcb');
+toolkit board new mypcb From rp2040
+f = fullfile(root, 'target', 'boards', 'mypcb.json');
+t = evalc('toolkit board set mypcb');
+assert(contains(t, 'pico -> mypcb, 1 of 2') && contains(t, 'status_led lost its pin') && ...
+    contains(t, 'has no on-board "led"'), 'board set mypcb: %s', t);
+device(root, 'ARM Compatible->ARM Cortex-M', 'FlushToZero');     % Hardware board 'mypcb (project heater)'
+s = jsondecode(fileread(f));
+s.resources = struct('led', struct('pins', 25, 'kinds', {{'DO'}}, 'note', 'red LED to GND'));
+tk.write_text(f, jsonencode(s, 'PrettyPrint', true));
+msg = reject('toolkit:invalid', 'io', 'list');
+assert(contains(msg, 'target/boards/mypcb.json') && contains(msg, 'already in gpio'), 'bad project board: %s', msg);
+s.gpio = setdiff(s.gpio, 25);
+tk.write_text(f, jsonencode(s, 'PrettyPrint', true));
+toolkit io assign status_led onboard:led
+msg = reject('toolkit:invalid', 'io', 'assign', 'status_led', 'GP25');
+assert(contains(msg, 'on-board led of board mypcb'), 'reserved pin: %s', msg);
+t = evalc('toolkit io list');
+assert(contains(t, 'onboard:led (GP25)') && contains(t, 'red LED to GND'), 'io list mypcb: %s', t);
 
 % a new project for the board (closes this one): the toolkit submodule is the source (v0.0.0)
 dst = [tempname '_esp'];
@@ -403,19 +451,15 @@ assert(strcmp(q.board, 'esp8266'), 'new: board %s', q.board);
 assert(isfile(fullfile(dst, 'pump', 'target', 'esp8266', 'README.md')), 'new: no target/esp8266');
 end
 
-function board(b)
-p = tk.json_read('project.json');
-p.board = b;
-tk.json_write('project.json', p);
-end
-
 function device(root, dev, den)
 p = tk.json_read(fullfile(root, 'project.json'));
 dd = Simulink.data.dictionary.open(fullfile(root, 'sldd', [p.name '_gen.sldd']));
 cs = getValue(getEntry(getSection(dd, 'Configurations'), 'ProjectERT'));
 close(dd);
-got = {get_param(cs, 'ProdHWDeviceType'), get_param(cs, 'DenormalBehavior'), get_param(cs, 'ProdEndianess')};
-assert(isequal(got, {dev, den, 'LittleEndian'}), 'ProjectERT: %s', strjoin(got, ', '));
+got = {get_param(cs, 'ProdHWDeviceType'), get_param(cs, 'DenormalBehavior'), get_param(cs, 'ProdEndianess'), ...
+    get_param(cs, 'HardwareBoard'), get_param(cs, 'SystemTargetFile')};
+want = {dev, den, 'LittleEndian', tk.boards(p.board).title, 'ert.tlc'};
+assert(isequal(got, want), 'ProjectERT: %s', strjoin(got, ', '));
 end
 
 function markers(root, want, gone)

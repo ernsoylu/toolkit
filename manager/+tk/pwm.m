@@ -1,5 +1,5 @@
 function c = pwm(freq, clk, field)
-%PWM RP2040 PWM slice setting for a frequency (next_steps.md Phase 4): f = clk / (div * top),
+%PWM RP2040 PWM slice setting for a frequency (docs/manager_design.md Phase 4): f = clk / (div * top),
 %   div = div16 / 16 in [1, 255 + 15/16], top = wrap + 1 <= 65535 (so a 100 % level = top fits
 %   the 16-bit compare). The smallest divider wins (highest resolution). Errors (toolkit:invalid,
 %   naming FIELD) when the achieved frequency is off by more than 0.1 % or the resolution is

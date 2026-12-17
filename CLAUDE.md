@@ -149,7 +149,7 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
 - `libpico_pil.a` is linked with `--whole-archive` (boot stage 2 is not referenced by symbol)
   and `-Wl,-L work/pil_rp2040` (the SDK linker script includes `pico_flash_region.ld` from there).
 
-## Project manager (`manager/`, plan in `next_steps.md`)
+## Project manager (`manager/`, design in `docs/manager_design.md`, open work in `next_steps.md`)
 
 - `toolkit` (dispatcher) + `manager/+tk/` (logic) + `manager/templates/`; `manager` is on the
   project path. External commands only through `tk.run({prog, args...})` (quotes every argument;
@@ -176,9 +176,14 @@ Work through the MATLAB MCP tools (`evaluate_matlab_code`). The project must be 
   uses `TaskRate = Ts_<mod>`; `tk.rates` names blocks at another rate, never fixes them.
 - Pins live only in `target/<t>/` (`tk.assignments` = pin rules, `tk.target_rp2040` fills
   `manager/templates/rp2040/` with `{{key}}`); wrapper port Descriptions carry no pin.
+- Boards are data: `manager/chips/<chip>.json` + `manager/boards/<board>.json` (+ the open project's
+  `target/boards/*.json`), merged and checked by `tk.boards` (no board facts in code). A new board
+  needs a unique `title` (Model Settings > Hardware board). On-board parts are `resources` (pins
+  reserved, `io assign x onboard:<name>`); `tests/board_rules_golden.json` is the v0.2.0 snapshot:
+  an intended rule change is patched in `testBoardRulesGolden`, never by regenerating the file.
 - `toolkit build` puts `ProjectERT` into `<name>_gen.sldd` under the name `ProjectERT_SIL` in memory
   (models closed first, `discardChanges` after): every model's ConfigSetRef resolves the target
-  config, no model is changed. Code in `work/codegen_fw` / `cache_fw`, packNGo -> `work/codegen_src`,
+  config, no model is changed. Code in `work/codegen_fw/<board>` / `cache_fw/<board>` (the Hardware board is part of the config: one `_sharedutils` per board), packNGo -> `work/codegen_src`,
   CMake out of source in `work/fw/build`; picotool from `PICOTOOL_FETCH_FROM_GIT_PATH` (default
   `~/pico/picotool-cache`, one copy per host). The WS2812 status program is pre-assembled in
   `main.c` (no pioasm).

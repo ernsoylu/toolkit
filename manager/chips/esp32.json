@@ -1,0 +1,46 @@
+{
+  "part": "ESP32-D0WD (in ESP32-WROOM-32D / -32U); facts from the WROOM-32D datasheet v2.8, rules in C3",
+  "target": "esp32",
+  "processor": "Generic-32-bit Embedded Processor",
+  "denormals": "GradualUnderflow",
+  "denormals_note": "provisional until the C3.1 PIL",
+  "gpio": [0,2,4,5,12,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33,34,35,36,37,38,39],
+  "excluded": [
+    {
+      "pins": [6,7,8,9,10,11],
+      "reason": "SPI flash"
+    },
+    {
+      "pins": [1,3],
+      "reason": "UART0: console and flashing"
+    }
+  ],
+  "in_only": [34,35,36,37,38,39],
+  "no_pull": [34,35,36,37,38,39],
+  "adc": [32,33,34,35,36,37,38,39],
+  "adc2": [0,2,4,12,13,14,15,25,26,27],
+  "adc2_note": "ADC2 is unusable while Wi-Fi runs: AIN uses ADC1 only",
+  "dac": [25,26],
+  "strapping": [
+    {
+      "pin": 0,
+      "reset": "high (internal pull-up; low = download mode)"
+    },
+    {
+      "pin": 2,
+      "reset": "low or floating (internal pull-down; needed for download mode)"
+    },
+    {
+      "pin": 5,
+      "reset": "high (internal pull-up; SDIO slave timing)"
+    },
+    {
+      "pin": 12,
+      "reset": "low (internal pull-down; MTDI high = 1.8 V flash supply: a 3.3 V flash module does not boot)"
+    },
+    {
+      "pin": 15,
+      "reset": "high (internal pull-up; MTDO low = no boot log)"
+    }
+  ]
+}

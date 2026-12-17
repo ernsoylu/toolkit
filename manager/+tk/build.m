@@ -1,5 +1,5 @@
 function build(varargin)
-%BUILD toolkit build [NoFirmware true] [AllowUnwired true] (next_steps.md Phase 4)
+%BUILD toolkit build [NoFirmware true] [AllowUnwired true] (docs/manager_design.md Phase 4)
 %   Firmware-level preconditions -> delete the manifest -> generate -> build-level validation ->
 %   target code of the wrapper (ProjectERT) -> packNGo into work/codegen_src -> CMake + make in
 %   work/fw/build -> work/fw/<name>.uf2 + <name>.manifest.json (written last, only on success).
@@ -7,8 +7,9 @@ function build(varargin)
 %   AllowUnwired true accepts open module inputs, undriven outputs and unread inputs.
 [~, o] = tk.args(varargin, struct('NoFirmware', false, 'AllowUnwired', false), 0);
 [~, root, p] = tk.ctx();
-if ~strcmp(tk.boards(p.board).target, 'rp2040')
-    error('toolkit:notImplemented', 'ESP8266 target: not implemented yet, models and wrapper are ready.');
+tg = tk.boards(p.board).target;
+if ~strcmp(tg, 'rp2040')
+    error('toolkit:notImplemented', '%s target: not implemented yet, models and wrapper are ready.', upper(tg));
 end
 if ~o.NoFirmware, [tools, loc] = tk.fw_tools(root); end
 fw = fullfile(root, 'work', 'fw');
@@ -77,7 +78,10 @@ end
 function target_code(root, p)
 % ProjectERT stands in for ProjectERT_SIL in memory (every model resolves its ConfigSetRef from
 % <name>_gen.sldd: wrapper and modules get the same target settings, no model is changed), in
-% work/codegen_fw / cache_fw (no shared _sharedutils with SIL); packNGo -> work/codegen_src
+% work/codegen_fw/<board> / cache_fw/<board> (no shared _sharedutils with SIL, nor between boards:
+% the Hardware board is part of the configuration); packNGo -> work/codegen_src
+% ponytail: keyed by board name only; a board whose chip device changes (toolkit update) keeps a
+% stale folder: delete work/codegen_fw/<board> and work/cache_fw/<board> by hand.
 wr = [p.name '_wrapper'];
 models = [cellfun(@(m) m.name, p.modules, 'UniformOutput', false), {wr}];
 close_models(models);                               % reloaded below, resolving the swapped config
@@ -88,10 +92,11 @@ tgt.Name = 'ProjectERT_SIL';
 setValue(getEntry(cs, 'ProjectERT_SIL'), tgt);
 g0 = Simulink.fileGenControl('getConfig');
 undo = onCleanup(@() restore(models, dd, g0));
-Simulink.fileGenControl('set', 'CacheFolder', fullfile(root, 'work', 'cache_fw'), ...
-    'CodeGenFolder', fullfile(root, 'work', 'codegen_fw'), 'createDir', true);
+cg = fullfile(root, 'work', 'codegen_fw', p.board);
+Simulink.fileGenControl('set', 'CacheFolder', fullfile(root, 'work', 'cache_fw', p.board), ...
+    'CodeGenFolder', cg, 'createDir', true);
 evalc('slbuild(wr)');
-bi = load(fullfile(root, 'work', 'codegen_fw', [wr '_ert_rtw'], 'buildInfo.mat'));
+bi = load(fullfile(cg, [wr '_ert_rtw'], 'buildInfo.mat'));
 f = bi.buildInfo.Src.Files;
 bi.buildInfo.Src.Files = f(~strcmp({f.FileName}, 'rt_main.c'));   % ERT's static main (group Legacy): ours replaces it
 zf = fullfile(root, 'work', 'fw', [wr '_src.zip']);

@@ -1,4 +1,4 @@
-; PIO programs of the CNT and ENC interfaces (next_steps.md Phase 5). Not compiled by the firmware
+; PIO programs of the CNT and ENC interfaces (docs/manager_design.md Phase 5). Not compiled by the firmware
 ; build: io_map.c holds them pre-assembled (pioasm -o hex); tests/toolkit_manager_test.m
 ; (testPioPrograms) checks that both copies agree. Both programs never block: every loop pass
 ; pushes the count without waiting (a full RX FIFO drops it). A read pops the entries the FIFO

@@ -7,7 +7,7 @@ function w = wiring(p, ports)
 %   w.owner:    struct: input interface port -> owner task index (its fastest consumer)
 %   w.open_in / w.unused_out / w.undriven / w.unowned: endpoint structs (tk.endpoints)
 %   w.depth:    struct: module -> dataflow depth inside its task (0 = fed by no module of it)
-%   w.warnings: cellstr (build level, next_steps.md section 3)
+%   w.warnings: cellstr (build level, docs/manager_design.md section 3)
 %   w.unwired:  logical per warning: an open end (toolkit build AllowUnwired true accepts it)
 tasks = cellfun(@(t) t.name, p.tasks, 'UniformOutput', false);
 e = tk.endpoints(p, ports);
@@ -112,7 +112,7 @@ end
 end
 
 function symbols(p)
-% the C symbols generate will emit (next_steps.md section 3 "Generated C symbols"): unique, and
+% the C symbols generate will emit (docs/manager_design.md section 3 "Generated C symbols"): unique, and
 % no clash with C / Pico SDK / FreeRTOS names
 w = [p.name '_wrapper'];
 s = cell(0, 2);

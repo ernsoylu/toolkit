@@ -122,7 +122,7 @@ dictionary that references it) to use all types and constants.
 `toolkit` (folder `manager/`) creates and maintains a project that uses the toolkit: a MATLAB
 project with the toolkit as a git submodule and referenced project, module models that hold your
 logic, board-independent I/O interfaces, a generated multitasking wrapper and FreeRTOS firmware for
-the RP2040. Design, decisions and phase results: `next_steps.md`.
+the RP2040. Design, decisions and phase results: `docs/manager_design.md`.
 
 Linux only. Each command checks the tools of its own level, so model work and CI need no SDK:
 
@@ -153,10 +153,15 @@ toolkit flash             % flashes the last build if it still matches the proje
 (MATLAB command syntax). Every command that changes the project is one transaction: after an
 error nothing has changed.
 
-- Boards: `pico`, `rp2040_zero`; `esp8266` holds interfaces, models and wrapper only
-  (`io assign`, `build`, `flash`: toolkit:notImplemented; `generate` sets its device in
-  `ProjectERT`). Switch boards by editing `board` in `project.json`: each board keeps its own pins
-  (`assign.<board>`). Interface kinds: `DI`, `DO`, `AIN` (pin voltage in mV), `PWMO` (duty in
+- Boards: `pico`, `rp2040_zero`, `rp2040` (bare chip: every GPIO, generic boot stage 2);
+  `esp8266`, `esp32_wroom_32d`, `hw394` hold interfaces, models and wrapper only (`io assign`,
+  `build`, `flash`: toolkit:notImplemented; `generate` sets their device in `ProjectERT`). Every
+  board is listed in Model Settings > Hardware board, and `ProjectERT` names the project's board.
+  `toolkit board set <name>` switches boards: each board keeps its own pins (`assign.<board>`), the
+  old board's pins that fit the new one are carried over and the others reported. A custom PCB:
+  `toolkit board new mypcb From rp2040`, then edit `target/boards/mypcb.json` (`gpio`,
+  `resources`). On-board parts (the Pico LED, the HW-394 LED and BOOT button) are resources: assign
+  them by name, `toolkit io assign status_led onboard:led`; their pins are refused as plain pins. Interface kinds: `DI`, `DO`, `AIN` (pin voltage in mV), `PWMO` (duty in
   %), `PWMI` (duty, frequency and a valid flag; edge interrupts on core1), `CNT` (pulses since the
   previous run of its task; rising / falling / both edges), `ENC` (quadrature A/B on two adjacent
   pins, x4, counts since the previous run, positive = A leads B). `CNT` and `ENC` use one PIO state

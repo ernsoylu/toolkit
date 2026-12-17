@@ -1,5 +1,5 @@
 function update(varargin)
-%UPDATE toolkit update [Ref r] [Source s] [NoFirmware true] (next_steps.md Phase 6)
+%UPDATE toolkit update [Ref r] [Source s] [NoFirmware true] (docs/manager_design.md Phase 6)
 %   Move the toolkit submodule to Ref (default: the newest release tag of Source, default the
 %   project's toolkit URL), then check the project with the new toolkit in a fresh MATLAB:
 %   `toolkit build` (generate, target code, firmware when the Firmware level is available;

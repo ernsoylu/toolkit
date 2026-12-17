@@ -1,5 +1,5 @@
 function tests = toolkit_manager_test
-%TOOLKIT_MANAGER_TEST Project manager (manager/, next_steps.md): runtests('tests/toolkit_manager_test.m')
+%TOOLKIT_MANAGER_TEST Project manager (manager/, docs/manager_design.md): runtests('tests/toolkit_manager_test.m')
 %   - pure logic in this process, no Simulink: JSON round trip, validation, names, argument
 %     parser, shell quoting, transaction rollback
 %   - toolkit new: rejections (all before the first write) in this process; the full scenario in
@@ -179,7 +179,7 @@ tc.verifyError(@() tk.wiring(q, ports), 'toolkit:invalid');
 end
 
 function [p, ports] = heater_project()
-% the example of next_steps.md sections 1 and 3, with synthetic module ports
+% the example of docs/manager_design.md sections 1 and 3, with synthetic module ports
 p = add_task(good_project(), 'slow', 0.1);
 p.modules = {struct('name', 'temp_scale', 'task', 'slow'), struct('name', 'heater_ctrl', 'task', 'fast')};
 p.interfaces = {struct('name', 'temp_in', 'kind', 'AIN'), ...
@@ -207,16 +207,17 @@ end
 function testPinRules(tc)
 [p, ports] = heater_project();
 p.assign.pico = struct('temp_in', struct('pin', 26, 'vref_mv', 3000), 'heater_pwm', struct('pin', 15, 'invert', true), ...
-    'start_btn', struct('pin', 2, 'pull', 'up', 'invert', true), 'status_led', struct('pin', 25));
+    'start_btn', struct('pin', 2, 'pull', 'up', 'invert', true), 'status_led', struct('onboard', 'led'));
 tk.validate(p, {}, ports);
 [a, fit] = tk.assignments(p, 'pico');
 tc.verifyEqual({a.name}, {'temp_in', 'heater_pwm', 'start_btn', 'status_led'});
 tc.verifyEqual([a(1).adc a(1).vref_mv], [0 3000]);
 tc.verifyEqual([a(2).pwm.slice a(2).pwm.chan a(2).pwm.div16 a(2).pwm.top], [7 1 31 64516]);
 tc.verifyEqual(a(3).pull, 'up');
+tc.verifyEqual({a(4).pin, a(4).onboard, a(1).onboard}, {25, 'led', ''}, 'the on-board LED is GP25');
 tc.verifyEqual(tk.pin_ranges(fit('AIN')), 'GP26..GP28');
-tc.verifyEqual(tk.pin_ranges(fit('DI')), 'GP0..GP22, GP26..GP28', 'GP25 is the LED: outputs only');
-tc.verifyEqual(tk.pin_ranges(fit('DO')), 'GP0..GP22, GP25..GP28');
+tc.verifyEqual(tk.pin_ranges(fit('DI')), 'GP0..GP22, GP26..GP28');
+tc.verifyEqual(tk.pin_ranges(fit('DO')), 'GP0..GP22, GP26..GP28', 'GP25 is the on-board LED: onboard:led only');
 tc.verifyEqual(tk.pin_ranges(fit('ENC')), 'GP0..GP21, GP26..GP27', 'B = A + 1');
 [~, z] = tk.assignments(setfield(p, 'assign', struct()), 'rp2040_zero'); %#ok<SFLD>
 tc.verifyEqual(tk.pin_ranges(z('DO')), 'GP0..GP15, GP17..GP29', 'GP16 drives the status LED');
@@ -236,6 +237,11 @@ cases = {
     'vref',        set(p, 'temp_in', struct('pin', 26, 'vref_mv', 7000)),   'vref_mv'
     'AOUT',        set(p, 'dac', struct('pin', 3)),                         'no DAC'
     'no pin',      set(p, 'temp_in', struct('vref_mv', 3000)),              'pin: missing'
+    'LED by pin',  set(p, 'status_led', struct('pin', 25)),                 'onboard:led'
+    'LED as DI',   set(set(p, 'status_led', struct('pin', 3)), 'start_btn', struct('onboard', 'led')), 'can be DO / PWMO, not DI'
+    'no resource', set(p, 'status_led', struct('onboard', 'lamp')),         'has no on-board "lamp" (it has: led)'
+    'pin and ob',  set(p, 'status_led', struct('onboard', 'led', 'pin', 3)), 'both given'
+    'LED twice',   set(p, 'fan_pwm', struct('onboard', 'led')),             'already used by'
     };
 for k = 1:size(cases, 1)
     try
@@ -319,6 +325,52 @@ for k = 1:ne + nc
     end
 end
 p.assign = struct(board, s);
+end
+
+function testBoardRulesGolden(tc)
+% the chip / board data files give the v0.2.0 pin rules (tests/board_rules_golden.json, made from
+% the old hardcoded table): pins that fit each kind, pads, status light, clock, ADC, PWMI budget.
+% A board in the golden must keep its rules; boards added since are checked by their own tests.
+% Change the golden only for an intended rule change: jsonencode(board_rules(...), 'PrettyPrint', true).
+g = jsondecode(fileread(fullfile(fileparts(mfilename('fullpath')), 'board_rules_golden.json')));
+n = fieldnames(g)';
+% intended change since v0.2.0 (C0 step 3): GP25 is the on-board LED, assigned as onboard:led
+g.pico.fit.DO = 'GP0..GP22, GP26..GP28';
+g.pico.fit.PWMO = g.pico.fit.DO;
+tc.verifyEqual(board_rules(n), g);
+% bare chip: every GPIO, all four ADC inputs, the generic boot stage 2
+[~, fit] = tk.assignments(struct('interfaces', {{}}), 'rp2040');
+tc.verifyEqual(cellfun(@(k) tk.pin_ranges(fit(k)), {'DI', 'AIN', 'ENC'}, 'UniformOutput', false), ...
+    {'GP0..GP29', 'GP26..GP29', 'GP0..GP28'});
+b = tk.boards('rp2040');
+tc.verifyEqual({b.pico_board, b.boot2, b.ws2812}, {'none', 'boot2_generic_03h', []});
+% ESP32: the module's pads, the HW-394 header (GPIO2 its LED, GPIO0 only on the BOOT button); ADC1 pins only
+w = tk.boards('esp32_wroom_32d');
+h = tk.boards('hw394');
+tc.verifyEqual({w.target, tk.pin_ranges(w.gpio), tk.pin_ranges(w.adc)}, ...
+    {'esp32', 'GP0, GP2, GP4..GP5, GP12..GP19, GP21..GP23, GP25..GP27, GP32..GP36, GP39', 'GP32..GP36, GP39'});
+tc.verifyEqual(setdiff(w.gpio, h.gpio), [0 2]);
+tc.verifyEqual({h.resources.name; h.resources.pins}, {'led', 'boot'; 2, 0});
+p = struct('interfaces', {{struct('name', 'led', 'kind', 'DO', 'init', false, 'safe', false)}}, ...
+    'assign', struct('hw394', struct('led', struct('pin', 2))));
+tc.verifyError(@() tk.assignments(p, 'hw394'), 'toolkit:notImplemented');
+end
+
+function g = board_rules(names)
+p = struct('interfaces', {{}});
+g = struct();
+for nm = names
+    b = tk.boards(nm{1});
+    f = {'target', 'pico_board', 'pads', 'ws2812', 'clk_sys_hz', 'vref_mv', 'adc_full', 'pwmi_budget'};
+    r = cell2struct(cellfun(@(x) b.(x), f, 'UniformOutput', false), f, 2);
+    r.pads = tk.pin_ranges(r.pads);
+    if ~strcmp(b.target, 'esp8266')
+        [~, fit] = tk.assignments(p, b.name);
+        for k = {tk.kinds().name}, r.fit.(k{1}) = tk.pin_ranges(fit(k{1})); end
+    end
+    g.(b.name) = r;
+end
+g = jsondecode(jsonencode(g));       % same shapes as the file (columns, [] for null)
 end
 
 function testIoMath(tc)

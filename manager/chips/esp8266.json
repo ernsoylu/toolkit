@@ -1,0 +1,8 @@
+{
+  "target": "esp8266",
+  "processor": "Generic-32-bit Embedded Processor",
+  "denormals": "GradualUnderflow",
+  "denormals_note": "libgcc soft float",
+  "gpio": [],
+  "adc": []
+}

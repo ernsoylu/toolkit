@@ -3,6 +3,27 @@
 Format: one section per release, newest first. Interface changes (types, constants, enums,
 block behaviour visible to a consumer) are marked **interface**.
 
+## Unreleased
+
+### Added
+- Project manager: chips and boards are data files (`manager/chips/*.json`,
+  `manager/boards/*.json`), merged by `tk.boards`; a golden test keeps the v0.2.0 pin rules.
+- Boards `rp2040` (bare chip: every GPIO, SDK board `none`, `boot2_generic_03h`, `flash_bytes`
+  2 MB: set it to the PCB's flash),
+  `esp32_wroom_32d` and `hw394` (chip `esp32`; interfaces, models and wrapper only, like `esp8266`).
+- Every board appears in Model Settings > Hardware board (session registration, `tk.register_boards`);
+  `ProjectERT` selects the project's board.
+- On-board resources (Pico LED, HW-394 LED and BOOT button): `toolkit io assign <name> onboard:led`;
+  `io list` shows them.
+- `toolkit board set <name>` (switch boards, carry over the pins that fit, report the others) and
+  `toolkit board new <name> From <board>` (a project board `target/boards/<name>.json` for a custom
+  PCB, checked like the shipped ones).
+
+### Changed
+- **interface** (`project.json`): the Pico's GP25 is the on-board LED and is no longer a free pin:
+  an assignment `{ "pin": 25 }` is refused with a message; write `{ "onboard": "led" }`
+  (`toolkit io assign <name> onboard:led`). Board field `out_only` is gone.
+
 ## v0.3.0 (2026-12-17)
 
 ### Changed

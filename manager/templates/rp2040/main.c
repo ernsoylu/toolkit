@@ -1,6 +1,6 @@
 /* {{header}}
  *
- * Firmware of project {{name}} (board {{board}}): FreeRTOS SMP (next_steps.md section 4).
+ * Firmware of project {{name}} (board {{board}}): FreeRTOS SMP (docs/manager_design.md section 4).
  * core0: model tasks, rate-monotonic (fastest = highest priority), released from one epoch t0
  *        (tick 0 = scheduler start) with xTaskDelayUntil, never re-synchronised. Each run:
  *        io_read_<task>() -> <wrapper>_step<i>() -> io_write_<task>() (skipped after a fault).

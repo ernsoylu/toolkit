@@ -6,6 +6,7 @@
 % 2. The coder target registry may already be cached from before the project put pil/rp2040 on
 %    the path; then the RP2040 PIL connectivity (rtwTargetInfo.m) is missing and PIL fails with
 %    PIL:pil:PILNoMatchingConfigs. Reload it now that rtwTargetInfo.m is visible.
+% 3. The toolkit boards in Model Settings > Hardware board (session only, tk.register_boards).
 if ~isempty(getenv('TOOLKIT_PIL_TARGET'))
     pil_target(getenv('TOOLKIT_PIL_TARGET'));
 elseif usejava('desktop') && strcmp(char(matlab.project.rootProject().RootFolder), ...
@@ -15,3 +16,4 @@ else
     fprintf('PIL target: %s (change with pil_target)\n', pil_target());
 end
 RTW.TargetRegistry.getInstance('reset');
+tk.register_boards();
