@@ -559,7 +559,7 @@ set_param(cs, key, v);
 setValue(e, cs);
 assert(dd.HasUnsavedChanges, 'dialog edit: %s_gen.sldd not changed', p.name);
 try
-    tk.stf_apply([], getComponent(getComponent(cs, 'Code Generation'), 'Target'));
+    tk.stf_apply([], getComponent(getComponent(cs, 'Code Generation'), 'Target'), true);
     assert(isempty(err), 'Apply %s = %s accepted', key, num2str(v));
 catch me
     if isempty(err) || ~contains(me.message, err), rethrow(me); end
