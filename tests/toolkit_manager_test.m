@@ -373,6 +373,28 @@ end
 g = jsondecode(jsonencode(g));       % same shapes as the file (columns, [] for null)
 end
 
+function testToolkitStf(tc)
+% toolkit_ert.tlc (Model Settings > Toolkit) on ToolkitERT: switching the system target file resets
+% code options to ERT defaults; tk.stf puts each back, so nothing else differs
+base = getValue(getEntry(getSection(Simulink.data.dictionary.open('toolkit.sldd'), 'Configurations'), 'ToolkitERT'));
+c = tk.stf(base);
+tc.verifyEqual(get_param(c, 'SystemTargetFile'), 'toolkit_ert.tlc');
+tc.verifyEqual(get_param(c, 'IsERTTarget'), 'on');
+n = fieldnames(get_param(base, 'ObjectParameters'));
+tc.verifyEqual(setdiff(fieldnames(get_param(c, 'ObjectParameters')), n), {'TkBoard'; 'TkWatchdogMs'});
+d = {};
+for i = 1:numel(n)
+    if any(strcmp(n{i}, {'Name', 'SystemTargetFile'})), continue; end
+    try
+        v = get_param(base, n{i});
+    catch                                           % not applicable to ToolkitERT's settings
+        continue
+    end
+    if ~isequal(v, get_param(c, n{i})), d{end+1} = n{i}; end %#ok<AGROW>
+end
+tc.verifyEmpty(d, 'options that differ from ToolkitERT');
+end
+
 function testIoMath(tc)
 % the C conversions of io_map.c (io_math.h), compiled and run on the host
 d = tempname;
