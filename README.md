@@ -163,7 +163,9 @@ error nothing has changed.
   `resources`). On-board parts (the Pico LED, the HW-394 LED and BOOT button) are resources: assign
   them by name, `toolkit io assign status_led onboard:led`; their pins are refused as plain pins.
   Model Settings > Code Generation > Toolkit shows the board and the watchdog timeout
-  (`toolkit set watchdog_ms 1000`); Apply there runs the same commands. Interface kinds: `DI`, `DO`, `AIN` (pin voltage in mV), `PWMO` (duty in
+  (`toolkit set watchdog_ms 1000`); Apply there runs the same commands. Its "Pin mapping..." button
+  (or `toolkit io window`) lists every interface with the free pins that fit it; a choice there runs
+  `toolkit io assign` / `io unassign`. Interface kinds: `DI`, `DO`, `AIN` (pin voltage in mV), `PWMO` (duty in
   %), `PWMI` (duty, frequency and a valid flag; edge interrupts on core1), `CNT` (pulses since the
   previous run of its task; rising / falling / both edges), `ENC` (quadrature A/B on two adjacent
   pins, x4, counts since the previous run, positive = A leads B). `CNT` and `ENC` use one PIO state

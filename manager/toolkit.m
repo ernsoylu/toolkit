@@ -10,7 +10,7 @@ function toolkit(cmd, varargin)
 %   toolkit module add <mod> Task <task> [In 'a:Type, b:Type[3]'] [Out 'c:Type']
 %   toolkit module remove <mod> [Cascade true]
 %   toolkit io add <name> <Kind> [Freq f] [Init v] [Safe v] [MaxFreq f] [Timeout s] [Edge e]
-%   toolkit io remove <name> [Cascade true]  |  toolkit io list
+%   toolkit io remove <name> [Cascade true]  |  toolkit io list  |  toolkit io window
 %   toolkit io assign <name> GP<n>|onboard:<resource> [Pull up|down|none] [Invert true] [Vref <mV>] [Board b]
 %   toolkit io unassign <name> [Board b]
 %   toolkit connect <producer> <consumer>  |  toolkit disconnect <producer> <consumer>

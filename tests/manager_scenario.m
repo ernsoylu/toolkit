@@ -15,7 +15,9 @@ function manager_scenario(phase)
 %   manager_scenario('phase4' | 'firmware' | 'board'): the section 1 example with pins
 %   (docs/manager_design.md Phase 4 checks): build refuses unassigned interfaces, io list shows free pins,
 %   assigning a pin changes only project.json and target/, pin rule rejections, build NoFirmware
-%   (target code, no model or dictionary changed). 'firmware' (SDK, compiler, kernel): full build
+%   (target code, no model or dictionary changed); the pin mapping window offers only free pins
+%   that fit and the LED by name, gives the same io_map.c as the command line, and puts a refused
+%   pin back. 'firmware' (SDK, compiler, kernel): full build
 %   with manifest; flash refuses a changed project and a build that failed at link; the same pins
 %   build on the bare chip (Board rp2040). 'board': flash,
 %   the board answers with the build id, no fault after 5 s.
@@ -247,6 +249,33 @@ reject('toolkit:invalid', 'io', 'assign', 'start_btn', 'GP2', 'Vref', '3000');  
 toolkit io assign heater_pwm GP15
 toolkit io assign start_btn GP2 Pull up Invert true
 toolkit io assign status_led GP14
+
+% the pin mapping window (toolkit io window, Model Settings > Toolkit) runs the same commands
+f = tk.pin_window(false);
+c = onCleanup(@() delete(f));
+d = dropdown(f, 'status_led');
+assert(strcmp(d.Value, 'GP14') && any(strcmp(d.Items, 'onboard:led')) && any(strcmp(d.Items, 'GP0')) && ...
+    ~any(strcmp(d.Items, 'GP2')) && ~any(strcmp(d.Items, 'GP25')), 'status_led choices: %s', strjoin(d.Items, ' '));
+d = dropdown(f, 'start_btn');
+assert(strcmp(d.Value, 'GP2') && ~any(strcmp(d.Items, 'onboard:led')), 'start_btn choices: %s', strjoin(d.Items, ' '));
+pick(f, 'status_led', 'onboard:led');
+q = tk.json_read('project.json');
+assert(strcmp(q.assign.pico.status_led.onboard, 'led'), 'window: status_led not on the LED');
+assert(~any(strcmp(dropdown(f, 'heater_pwm').Items, 'onboard:led')), 'LED still offered to heater_pwm');
+w = fileread(fullfile(tgt, 'io_map.c'));
+toolkit io unassign status_led
+toolkit io assign status_led onboard:led
+assert(isequal(w, fileread(fullfile(tgt, 'io_map.c'))), 'window and command line give different io_map.c');
+s0 = state();
+pick(f, 'heater_pwm', 'GP2');                     % stale window: GP2 went to start_btn meanwhile
+assert(isempty(diff_state(s0, state())) && strcmp(dropdown(f, 'heater_pwm').Value, 'GP15'), ...
+    'a refused pin changed the project or stayed in the window');
+pick(f, 'status_led', '(none)');
+assert(strcmp(dropdown(f, 'status_led').Value, '(none)'), 'window: unassign');
+pick(f, 'status_led', 'GP14');
+q = tk.json_read('project.json');
+assert(q.assign.pico.status_led.pin == 14, 'window: status_led back on GP14');
+clear c
 % M2 kinds, pulled down: the board test runs with nothing on these pins
 toolkit io add flow_pulses CNT MaxFreq 1000 Edge falling
 toolkit io add motor_enc ENC MaxFreq 4000
@@ -485,6 +514,20 @@ got = {get_param(cs, 'ProdHWDeviceType'), get_param(cs, 'DenormalBehavior'), get
     get_param(cs, 'HardwareBoard'), get_param(cs, 'SystemTargetFile')};
 want = {dev, den, 'LittleEndian', tk.boards(p.board).title, 'toolkit_ert.tlc'};
 assert(isequal(got, want), 'ProjectERT: %s', strjoin(got, ', '));
+end
+
+function d = dropdown(f, name)
+% the pin list of interface NAME in the pin mapping window F
+d = findall(f, 'Type', 'uidropdown', 'Tag', name);
+assert(isscalar(d), 'pin window: no row %s', name);
+end
+
+function pick(f, name, v)
+% choose V in NAME's pin list (a value not in the list: the window is older than the project)
+d = dropdown(f, name);
+e = struct('Value', v, 'PreviousValue', d.Value);
+if any(strcmp(d.Items, v)), d.Value = v; end
+d.ValueChangedFcn(d, e);
 end
 
 function tab(root, board, wd)

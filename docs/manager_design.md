@@ -79,7 +79,7 @@ What each command changes (every mutating command is one transaction, section 4)
 | `module add` / `module remove` | yes | yes | `add` creates the module model once; `remove` deletes no file, refuses while connections use the module (`Cascade true` removes them too) |
 | `io add` / `io remove` | `interfaces` (+ its assignments on remove) | yes | no; `remove` refuses while connections use it (`Cascade true`) |
 | `io assign` / `io unassign` | `assign.<board>` | yes | no |
-| `io list` | no | no | no |
+| `io list` / `io window` | no (`window`: each change runs `io assign` / `io unassign`) | no | no |
 | `board set` | `board`, `assign.<new board>` (pins of the old board that fit) | yes | no |
 | `board new` | no | no | creates `target/boards/<name>.json` (a project board) |
 | `set watchdog_ms` | `watchdog_ms` | yes | no |

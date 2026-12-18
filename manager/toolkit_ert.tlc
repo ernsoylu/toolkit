@@ -38,7 +38,7 @@
   rtwoptions(1).prompt       = 'Toolkit';
   rtwoptions(1).type         = 'Category';
   rtwoptions(1).enable       = 'on';
-  rtwoptions(1).default      = 2;
+  rtwoptions(1).default      = 3;
   rtwoptions(1).popupstrings = '';
   rtwoptions(1).tlcvariable  = '';
   rtwoptions(1).tooltip      = '';
@@ -60,6 +60,12 @@
   rtwoptions(3).tooltip      = sprintf(['Hardware watchdog timeout of the firmware (project.json watchdog_ms).\n' ...
     'Apply runs toolkit set watchdog_ms <ms>.']);
   rtwoptions(3).modelReferenceParameterCheck = 'off';
+
+  rtwoptions(4).prompt       = 'Pin mapping...';
+  rtwoptions(4).type         = 'Pushbutton';
+  rtwoptions(4).callback     = 'tk.pin_window();';
+  rtwoptions(4).tooltip      = sprintf(['Pins of the interfaces on the project''s board (toolkit io window).\n' ...
+    'Each change runs toolkit io assign / io unassign.']);
 
   rtwgensettings.DerivedFrom       = 'ert.tlc';
   rtwgensettings.Version           = '1';

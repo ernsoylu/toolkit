@@ -1,7 +1,7 @@
 function io(sub, varargin)
 %IO toolkit io add <name> <Kind> [Freq f] [Init v] [Safe v] [MaxFreq f] [Timeout s] [Edge e]
 %   toolkit io remove <name> [Cascade true]
-%   toolkit io list
+%   toolkit io list  |  toolkit io window (the same with a pin list per interface: tk.pin_window)
 %   toolkit io assign <name> GP<n> [Pull ..] [Invert ..] [Vref ..] [Board ..]  |  io unassign <name>
 %   toolkit io assign <name> onboard:<resource> [..]   (an on-board part of the board, io list)
 %   Interfaces are what the application needs (board-independent root ports of the wrapper);
@@ -93,8 +93,11 @@ switch lower(char(sub))
     case 'list'
         tk.args(varargin, struct(), 0);
         list(p);
+    case 'window'
+        tk.args(varargin, struct(), 0);
+        tk.pin_window();
     otherwise
-        error('toolkit:usage', 'io: add, remove, assign, unassign or list.');
+        error('toolkit:usage', 'io: add, remove, assign, unassign, list or window.');
 end
 end
 
@@ -122,29 +125,21 @@ function list(p)
 % interfaces, their settings, assignment on the active board (or the free pins that fit),
 % connections
 if isempty(p.interfaces), fprintf('No interfaces (toolkit io add <name> <Kind>).\n'); return; end
-b = tk.boards(p.board);
-fit = @(k) [];
-a = struct('name', {}, 'pin', {}, 'onboard', {}, 'kind', {});
-if strcmp(b.target, 'rp2040'), [a, fit] = tk.assignments(p, p.board); end
-used = [a.pin, [a(strcmp({a.kind}, 'ENC')).pin] + 1];
+[rows, b] = tk.pin_rows(p);
 fprintf('%-16s %-5s %-28s %-24s %s\n', 'interface', 'kind', 'settings', ['pin (' p.board ')'], 'connections');
-for k = 1:numel(p.interfaces)
-    i = p.interfaces{k};
-    f = setdiff(fieldnames(i), {'name', 'kind'}, 'stable');
-    st = strjoin(cellfun(@(x) sprintf('%s=%s', x, jsonencode(i.(x))), f, 'UniformOutput', false), ' ');
-    j = find(strcmp({a.name}, i.name), 1);
-    if ~isempty(j) && ~isempty(a(j).onboard)
-        pin = sprintf('onboard:%s (GP%d)', a(j).onboard, a(j).pin);
-    elseif ~isempty(j)
-        pin = sprintf('GP%d', a(j).pin);
+for r = rows
+    if ~isempty(r.at)
+        pin = sprintf('%s (%s)', r.pin, r.at);
+    elseif ~isempty(r.pin)
+        pin = r.pin;
     else
-        pin = ['free: ' tk.pin_ranges(setdiff(fit(i.kind), used))];
+        pin = ['free: ' tk.pin_ranges(r.free)];
     end
-    c = p.connections(cellfun(@(x) startsWith(x.producer, ['io.' i.name]) || ...
-        startsWith(x.consumer, ['io.' i.name]), p.connections));
+    c = p.connections(cellfun(@(x) startsWith(x.producer, ['io.' r.name]) || ...
+        startsWith(x.consumer, ['io.' r.name]), p.connections));
     cs = strjoin(cellfun(@(x) sprintf('%s->%s', x.producer, x.consumer), c, 'UniformOutput', false), ', ');
     if isempty(cs), cs = '-'; end
-    fprintf('%-16s %-5s %-28s %-24s %s\n', i.name, i.kind, st, pin, cs);
+    fprintf('%-16s %-5s %-28s %-24s %s\n', r.name, r.kind, r.settings, pin, cs);
 end
 for r = b.resources
     k = strjoin(r.kinds, ' / ');

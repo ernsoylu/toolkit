@@ -13,6 +13,9 @@ block behaviour visible to a consumer) are marked **interface**.
   written by `generate` from `project.json`). Apply runs `toolkit board set` / `toolkit set
   watchdog_ms`; a refused value changes nothing. Generated code is the same as with ert.tlc;
   referenced models' code moves from `slprj/ert` to `slprj/toolkit_ert`.
+- Pin mapping window (`toolkit io window`, or "Pin mapping..." in the Toolkit tab): one row per
+  interface with a list of the free pins that fit its kind and the on-board parts that take it;
+  a change runs `toolkit io assign` / `io unassign`, a refused one shows the error and goes back.
 
 ### Fixed
 - `toolkit board set` back to a board on which every interface already has its pin (e.g. rp2040 ->
