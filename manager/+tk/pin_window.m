@@ -14,6 +14,7 @@ end
 function fill(f)
 delete(f.Children);
 [~, ~, p] = tk.ctx();
+f.UserData = p;                                     % the project as shown: change() checks it
 [rows, b] = tk.pin_rows(p);
 g = uigridlayout(f, [numel(rows) + 2, 4], 'RowHeight', repmat({'fit'}, 1, numel(rows) + 2), ...
     'ColumnWidth', {'fit', 'fit', '1x', 150}, 'Scrollable', 'on');
@@ -42,6 +43,12 @@ l.Layout.Column = [1 4];
 end
 
 function change(f, d, e)
+[~, ~, p] = tk.ctx();
+if ~isequal(p, f.UserData)                          % changed outside the window: never act on old rows
+    fill(f);
+    say(f, 'The project changed outside this window: the pins are reloaded, nothing was changed.');
+    return
+end
 try
     if strcmp(e.Value, '(none)')
         toolkit('io', 'unassign', d.Tag);
@@ -50,12 +57,16 @@ try
     end
 catch me
     d.Value = e.PreviousValue;
-    if f.Visible
-        uialert(f, me.message, 'Pin not changed');
-    else                                            % uialert needs a visible window (tests)
-        fprintf('pin window: %s\n', me.message);
-    end
+    say(f, me.message);
     return
 end
 fill(f);                                            % the other rows' free pins changed
+end
+
+function say(f, msg)
+if f.Visible
+    uialert(f, msg, 'Pin not changed');
+else                                                % uialert needs a visible window (tests)
+    fprintf('pin window: %s\n', msg);
+end
 end

@@ -266,6 +266,11 @@ w = fileread(fullfile(tgt, 'io_map.c'));
 toolkit io unassign status_led
 toolkit io assign status_led onboard:led
 assert(isequal(w, fileread(fullfile(tgt, 'io_map.c'))), 'window and command line give different io_map.c');
+toolkit io assign status_led GP0                  % stale window: it still shows onboard:led
+s0 = state();
+pick(f, 'status_led', 'onboard:led');
+assert(isempty(diff_state(s0, state())) && strcmp(dropdown(f, 'status_led').Value, 'GP0'), ...
+    'a stale window undid a command-line change or was not reloaded');
 s0 = state();
 pick(f, 'heater_pwm', 'GP2');                     % stale window: GP2 went to start_btn meanwhile
 assert(isempty(diff_state(s0, state())) && strcmp(dropdown(f, 'heater_pwm').Value, 'GP15'), ...
